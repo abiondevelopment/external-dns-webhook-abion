@@ -55,20 +55,25 @@ The pushed Docker tag is the Git tag name. For a tag such as `1.0.3`, the workfl
 
 - `abiondevelopment/external-dns-webhook-abion:1.0.3`
 
+The workflow also attaches `external-dns-abion-values.yaml` to the GitHub release, with the image tag set to the release tag.
+
 For local builds without an explicit tag override, the `Makefile` default is `dev`.
 
 # Install external-dns-webhook-abion using Helm
-Install external-dns and external-dns-webhook-abion using helm by following the guide below. The Helm cart values for 
-external-dns-webhook-abion can be found [here](deploy/external-dns-abion-values.yaml). For additional configurable helm chart values,
+Install external-dns and external-dns-webhook-abion using helm by following the guide below. The Helm chart values for 
+external-dns-webhook-abion are attached to each [GitHub release], with the image tag set to that release. For additional configurable helm chart values,
 please check the [kubernetes-sigs helm chart] config and for Abion webhook specific configuration: [Environment variables](#environment-variables). 
 
     # Create Abion API key secret
     kubectl create secret generic abion-credentials --from-literal=api-key='<EXAMPLE_PLEASE_REPLACE>'
 
+    # Download the Helm values for the latest release
+    curl -LO https://github.com/abiondevelopment/external-dns-webhook-abion/releases/latest/download/external-dns-abion-values.yaml
+
     # Install external-dns and external-dns-webhook-abion using helm 
     # Configure external-dns-abion-values according to requirements
     helm repo add external-dns https://kubernetes-sigs.github.io/external-dns/
-    helm install external-dns-abion external-dns/external-dns -f deploy/external-dns-abion-values.yaml --version 1.14.3
+    helm install external-dns-abion external-dns/external-dns -f external-dns-abion-values.yaml --version 1.14.3
 
 # Environment variables
 
@@ -100,9 +105,9 @@ The following environment variables are available for Abion External DNS Webhook
     # Create Abion API KEY secret
     kubectl create secret generic abion-credentials --from-literal=api-key='<EXAMPLE_PLEASE_REPLACE>'
 
-    # Install external-dns and external-dns-webhook-abion using helm 
+    # Install external-dns and external-dns-webhook-abion using helm with the locally built image
     helm repo add external-dns https://kubernetes-sigs.github.io/external-dns/
-    helm install external-dns-abion external-dns/external-dns -f deploy/external-dns-abion-values.yaml --version 1.14.3
+    helm install external-dns-abion external-dns/external-dns -f deploy/external-dns-abion-values.yaml --set provider.webhook.image.tag=dev --version 1.14.3
 
     # Test adding a service and verify the DNS records are configured as desired. 
     # Create tunnel to create a route to service deployed with type LoadBalancer within minikube
@@ -126,5 +131,6 @@ The following environment variables are available for Abion External DNS Webhook
 [Abion API]: https://demo.abion.com/pmapi-doc
 [Abion Core]: https://app.abion.com
 [Docker Hub]: https://hub.docker.com/r/abiondevelopment/external-dns-webhook-abion
+[GitHub release]: https://github.com/abiondevelopment/external-dns-webhook-abion/releases
 [ExternalDNS]: https://github.com/kubernetes-sigs/external-dns
 [kubernetes-sigs helm chart]: https://github.com/kubernetes-sigs/external-dns/blob/master/charts/external-dns/README.md#values
