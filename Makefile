@@ -7,7 +7,7 @@ ARTIFACT_NAME := external-dns-webhook-abion
 IMAGE_NAME ?= abiondevelopment/external-dns-webhook-abion
 IMAGE_TAG ?= dev
 GOFUMPT_VERSION ?= v0.10.0
-GOLANGCI_LINT_VERSION ?= v1.64.8
+GOLANGCI_LINT_VERSION ?= v2.15.0
 
 OUT := $(shell pwd)/_out
 
@@ -39,7 +39,7 @@ vet: ## Run go vet against code.
 
 .PHONY: lint
 lint: ## Run golangci-lint against code.
-	go run github.com/golangci/golangci-lint/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run --timeout 2m
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run --timeout 2m
 
 .PHONY: static-analysis
 static-analysis: lint vet ## Run static analysis against code.
