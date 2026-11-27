@@ -45,5 +45,6 @@ func main() {
 		log.Fatalf("Failed to initialize DNS provider: %v", err)
 	}
 	srv := server.Init(config, webhook.New(provider))
-	server.ShutdownGracefully(srv)
+	healthSrv := server.InitHealth(config)
+	server.ShutdownGracefully(srv, healthSrv)
 }

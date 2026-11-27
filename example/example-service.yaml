@@ -24,7 +24,7 @@ kind: Service
 metadata:
   name: example-service
   annotations:
-    external-dns.alpha.kubernetes.io/hostname: example.test.
+    external-dns.kubernetes.io/hostname: example.test.
 spec:
   selector:
     app: echo
