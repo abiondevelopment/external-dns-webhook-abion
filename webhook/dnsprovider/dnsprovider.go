@@ -18,7 +18,7 @@ type AbionProvider struct {
 	provider.BaseProvider
 	Client       internal.ApiClient
 	DryRun       bool
-	domainFilter endpoint.DomainFilter
+	domainFilter *endpoint.DomainFilter
 	zoneFilter   []string
 }
 
@@ -48,7 +48,7 @@ func NewAbionProvider(config *configuration.Configuration) (*AbionProvider, erro
 	return p, nil
 }
 
-func (p *AbionProvider) GetDomainFilter() endpoint.DomainFilter {
+func (p *AbionProvider) GetDomainFilter() endpoint.DomainFilterInterface {
 	return p.domainFilter
 }
 
