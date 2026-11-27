@@ -246,9 +246,7 @@ func (p *AbionProvider) processCreateActions(ctx context.Context, createsByDomai
 			for _, target := range createEndpoint.Targets {
 				target = p.formatTarget(createEndpoint, target)
 
-				var record internal.Record
-				record = p.createRecord(createEndpoint, record, target)
-				data = append(data, record)
+				data = append(data, p.createRecord(createEndpoint, target))
 			}
 
 			if records[dnsName] == nil {
@@ -320,9 +318,7 @@ func (p *AbionProvider) processUpdateActions(ctx context.Context, updatesByDomai
 								"recordType": updateEndpointNew.RecordType,
 								"target":     target,
 							}).Debug("Adding updated (new) zone record")
-						var record internal.Record
-						record = p.createRecord(updateEndpointNew, record, target)
-						data = append(data, record)
+						data = append(data, p.createRecord(updateEndpointNew, target))
 					}
 					for _, currentRecord := range currentRecords {
 						// need to add all the current records which are not included in update (old) changes
@@ -456,16 +452,10 @@ func (p *AbionProvider) formatTarget(endpoint *endpoint.Endpoint, target string)
 	return target
 }
 
-func (p *AbionProvider) createRecord(createEndpoint *endpoint.Endpoint, record internal.Record, target string) internal.Record {
+func (p *AbionProvider) createRecord(createEndpoint *endpoint.Endpoint, target string) internal.Record {
+	record := internal.Record{Data: target}
 	if createEndpoint.RecordTTL.IsConfigured() {
-		record = internal.Record{
-			Data: target,
-			TTL:  int(createEndpoint.RecordTTL),
-		}
-	} else {
-		record = internal.Record{
-			Data: target,
-		}
+		record.TTL = int(createEndpoint.RecordTTL)
 	}
 	return record
 }
