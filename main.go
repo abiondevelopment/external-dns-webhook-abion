@@ -33,7 +33,8 @@ const banner = `
  version: %s
 `
 
-var Version = "v0.0.1"
+// Version is set at build time with -ldflags "-X main.Version=<version>"
+var Version = "dev"
 
 func main() {
 	fmt.Printf(banner, Version)
