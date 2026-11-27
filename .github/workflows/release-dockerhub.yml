@@ -13,7 +13,7 @@ jobs:
   dockerhub:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
     env:
       IMAGE_NAME: abiondevelopment/external-dns-webhook-abion
       IMAGE_TAG: ${{ github.ref_name }}
@@ -56,3 +56,11 @@ jobs:
       - name: Log out from Docker Hub
         if: always()
         run: docker logout
+
+      - name: Attach Helm values to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VALUES_FILE="${RUNNER_TEMP}/external-dns-abion-values.yaml"
+          sed "s/^\( *\)repository: .*/&\n\1tag: ${IMAGE_TAG}/" deploy/external-dns-abion-values.yaml > "${VALUES_FILE}"
+          gh release upload "${IMAGE_TAG}" "${VALUES_FILE}" --clobber

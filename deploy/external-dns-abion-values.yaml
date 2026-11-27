@@ -2,8 +2,8 @@ provider:
   name: webhook
   webhook:
     image:
+      # tag is set to the release tag in the values file attached to each GitHub release
       repository: abiondevelopment/external-dns-webhook-abion
-      tag: 1.0.1
     env:
       # Abion webhook specific environment variables
       - name: ABION_API_KEY
