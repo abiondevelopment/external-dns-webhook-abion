@@ -73,7 +73,7 @@ please check the [kubernetes-sigs helm chart] config and for Abion webhook speci
     # Install external-dns and external-dns-webhook-abion using helm 
     # Configure external-dns-abion-values according to requirements
     helm repo add external-dns https://kubernetes-sigs.github.io/external-dns/
-    helm install external-dns-abion external-dns/external-dns -f external-dns-abion-values.yaml --version 1.14.3
+    helm install external-dns-abion external-dns/external-dns -f external-dns-abion-values.yaml --version 1.24.0
 
 # Environment variables
 
@@ -86,8 +86,10 @@ The following environment variables are available for Abion External DNS Webhook
 | DRY_RUN              | If set, changes won't be applied.                                                                                                              | Default: `false`     | 
 | ABION_DEBUG          | Enables webhook debug messages.                                                                                                                | Default: `false`     |  
 | LOG_FORMAT           | Specifies log format for webhook. Supported values are `text` or `json`                                                                        | Default: `text`      |  
-| SERVER_HOST          | Webhook hostname or IP address.                                                                                                                | Default: `localhost` |
-| SERVER_PORT          | Webhook port.                                                                                                                                  | Default: `8888`      |
+| SERVER_HOST          | Webhook API hostname or IP address.                                                                                                            | Default: `localhost` |
+| SERVER_PORT          | Webhook API port.                                                                                                                              | Default: `8888`      |
+| HEALTH_HOST          | Health server hostname or IP address, serving `/healthz` for Kubernetes probes.                                                                | Default: `0.0.0.0`   |
+| HEALTH_PORT          | Health server port.                                                                                                                            | Default: `8080`      |
 | SERVER_READ_TIMEOUT  | Webhook ReadTimeout is the maximum duration for reading the entire request. A zero or negative value means there will be no timeout.           | Default: 0           |
 | SERVER_WRITE_TIMEOUT | Webhook WriteTimeout is the maximum duration before timing out writes of the response. A zero or negative value means there will be no timeout | Default: 0           |
 | ABION_API_TIMEOUT    | HTTP client timeout for calls from the webhook to the Abion API (e.g. `30s`, `1m`). A zero or negative value disables the timeout.                | Default: `5s`       |
@@ -107,13 +109,15 @@ The following environment variables are available for Abion External DNS Webhook
 
     # Install external-dns and external-dns-webhook-abion using helm with the locally built image
     helm repo add external-dns https://kubernetes-sigs.github.io/external-dns/
-    helm install external-dns-abion external-dns/external-dns -f deploy/external-dns-abion-values.yaml --set provider.webhook.image.tag=dev --version 1.14.3
+    helm install external-dns-abion external-dns/external-dns -f deploy/external-dns-abion-values.yaml --set provider.webhook.image.tag=dev --version 1.24.0
 
     # Test adding a service and verify the DNS records are configured as desired. 
-    # Create tunnel to create a route to service deployed with type LoadBalancer within minikube
-    minikube tunnel 
+    # Create a tunnel so the LoadBalancer service gets an external IP.
+    # Run this in a separate terminal and keep it running while testing (it may ask for your password).
+    # Without it the service stays at EXTERNAL-IP <pending> and external-dns has nothing to create.
+    minikube tunnel
 
-    # Make sure to update the `example.test.` value in the `external-dns.alpha.kubernetes.io/hostname` field for the example-service and make sure the apiKey/user has access to that zone. Then apply the service:   
+    # Make sure to update the `example.test.` value in the `external-dns.kubernetes.io/hostname` field for the example-service and make sure the apiKey/user has access to that zone. Then apply the service:   
     kubectl apply -f example/example-service.yaml
 
     # Go to Abion Core (https://app.abion.com) and login to verify the new records has been added. 

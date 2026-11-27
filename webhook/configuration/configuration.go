@@ -16,6 +16,8 @@ type Configuration struct {
 	DryRun             bool          `env:"DRY_RUN" default:"false"`
 	ServerHost         string        `env:"SERVER_HOST" envDefault:"localhost"`
 	ServerPort         int           `env:"SERVER_PORT" envDefault:"8888"`
+	HealthHost         string        `env:"HEALTH_HOST" envDefault:"0.0.0.0"`
+	HealthPort         int           `env:"HEALTH_PORT" envDefault:"8080"`
 	ServerReadTimeout  time.Duration `env:"SERVER_READ_TIMEOUT" envDefault:"0"`
 	ServerWriteTimeout time.Duration `env:"SERVER_WRITE_TIMEOUT" envDefault:"0"`
 	ApiTimeout         time.Duration `env:"ABION_API_TIMEOUT" envDefault:"5s"`
