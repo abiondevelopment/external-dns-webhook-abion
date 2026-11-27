@@ -25,40 +25,58 @@ import (
 // - /adjustendpoints (POST): executes the AdjustEndpoints method
 func Init(config configuration.Configuration, p *webhook.Webhook) *http.Server {
 	r := chi.NewRouter()
-	r.Use(webhook.Health)
 	r.Get("/", p.Negotiate)
 	r.Get("/records", p.Records)
 	r.Post("/records", p.ApplyChanges)
 	r.Post("/adjustendpoints", p.AdjustEndpoints)
 
 	srv := createHTTPServer(fmt.Sprintf("%s:%d", config.ServerHost, config.ServerPort), r, config.ServerReadTimeout, config.ServerWriteTimeout)
+	start(srv)
+	return srv
+}
+
+// InitHealth starts the health server, responding to /healthz (GET), which is exposed for Kubernetes probes
+func InitHealth(config configuration.Configuration) *http.Server {
+	r := chi.NewRouter()
+	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	srv := createHTTPServer(fmt.Sprintf("%s:%d", config.HealthHost, config.HealthPort), r, config.ServerReadTimeout, config.ServerWriteTimeout)
+	start(srv)
+	return srv
+}
+
+func start(srv *http.Server) {
 	go func() {
 		log.Infof("starting server on addr: '%s' ", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Errorf("can't serve on addr: '%s', error: %v", srv.Addr, err)
+			log.Fatalf("can't serve on addr: '%s', error: %v", srv.Addr, err)
 		}
 	}()
-	return srv
 }
 
 func createHTTPServer(addr string, hand http.Handler, readTimeout, writeTimeout time.Duration) *http.Server {
 	return &http.Server{
-		ReadTimeout:  readTimeout,
-		WriteTimeout: writeTimeout,
-		Addr:         addr,
-		Handler:      hand,
+		ReadTimeout:       readTimeout,
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      writeTimeout,
+		Addr:              addr,
+		Handler:           hand,
 	}
 }
 
-// ShutdownGracefully gracefully shutdown the http server
-func ShutdownGracefully(srv *http.Server) {
+// ShutdownGracefully gracefully shutdown the http servers
+func ShutdownGracefully(servers ...*http.Server) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 	sig := <-sigCh
 	log.Infof("shutting down server due to received signal: %v", sig)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Errorf("error shutting down server: %v", err)
+	defer cancel()
+	for _, srv := range servers {
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Errorf("error shutting down server on addr: '%s', error: %v", srv.Addr, err)
+		}
 	}
-	cancel()
 }
