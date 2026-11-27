@@ -48,7 +48,7 @@ Prebuilt docker images can be found on [Docker Hub]
 # Release Docker images with GitHub Actions
 
 The repository includes a GitHub Actions workflow at [.github/workflows/release-dockerhub.yml](.github/workflows/release-dockerhub.yml).
-It publishes the Docker image to [Docker Hub] when a release tag is pushed, for example `1.0.3`.
+It publishes the Docker image to [Docker Hub] when a [GitHub release] is published, for example `1.0.3`.
 The workflow only accepts tags matching `X.Y.Z`.
 
 The pushed Docker tag is the Git tag name. For a tag such as `1.0.3`, the workflow pushes:
