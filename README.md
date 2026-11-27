@@ -54,6 +54,7 @@ The workflow only accepts tags matching `X.Y.Z`.
 The pushed Docker tag is the Git tag name. For a tag such as `1.0.3`, the workflow pushes:
 
 - `abiondevelopment/external-dns-webhook-abion:1.0.3`
+- `abiondevelopment/external-dns-webhook-abion:latest`
 
 The workflow also attaches `external-dns-abion-values.yaml` to the GitHub release, with the image tag set to the release tag.
 
