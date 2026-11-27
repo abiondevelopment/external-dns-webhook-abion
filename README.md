@@ -9,6 +9,39 @@ We strongly encourage you to set `--txt-owner-id` to a unique value that doesn't
 To be able to use external-dns-webhook-abion and manage your zones, you *must* have an Abion account to retrieve an Abion API key.
 Contact [Abion] for help how to create an account and API key
 
+# How it works
+
+```mermaid
+flowchart LR
+    subgraph k8s[Kubernetes cluster]
+        svc[Service / Ingress<br/>hostname: shop.example.com]
+        secret[(Secret<br/>abion-credentials)]
+        subgraph pod[external-dns pod]
+            edns[ExternalDNS]
+            webhook[external-dns-webhook-abion]
+        end
+    end
+
+    abion[Abion API]
+    dns[Abion DNS<br/>name servers]
+
+    edns -- "1. Watch resources" --> svc
+    webhook -- "2. Read API key" --> secret
+    edns -- "3. GET /records" --> webhook
+    webhook -- "4. List zones and records" --> abion
+    edns -- "5. POST /records<br/>(create / update / delete)" --> webhook
+    webhook -- "6. PATCH zone records" --> abion
+    abion --> dns
+```
+
+1. [ExternalDNS] watches `Service` and `Ingress` resources for hostnames, e.g. `shop.example.com`.
+2. The webhook runs as a sidecar in the ExternalDNS pod and reads the Abion API key from the `abion-credentials` `Secret`.
+3. ExternalDNS asks the webhook for the current records.
+4. The webhook fetches the zones (limited by `DOMAIN_FILTER`) and their records from the Abion API.
+5. ExternalDNS compares desired and current records and sends the changes to the webhook.
+6. The webhook patches the records in the matching zone, e.g. record `shop` in zone `example.com`. Zones are never 
+   created by the webhook, they must already exist in [Abion Core]. Hostnames that don't belong to an existing zone are ignored.
+
 # Docker images
 Prebuilt docker images can be found on [Docker Hub]
 
