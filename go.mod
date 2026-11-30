@@ -3,9 +3,9 @@ module github.com/abiondevelopment/external-dns-webhook-abion
 go 1.27.3
 
 require (
+	github.com/abiondevelopment/abion-go v0.1.0
 	github.com/caarlos0/env/v8 v8.0.0
 	github.com/go-chi/chi/v5 v5.5.0
-	github.com/google/go-querystring v1.2.0
 	github.com/sirupsen/logrus v1.10.2
 	github.com/stretchr/testify v1.12.1
 	sigs.k8s.io/external-dns v0.24.0
@@ -34,6 +34,7 @@ require (
 	github.com/go-openapi/swag/typeutils v0.29.2 // indirect
 	github.com/go-openapi/swag/yamlutils v0.29.2 // indirect
 	github.com/google/gnostic-models v0.7.1 // indirect
+	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/miekg/dns v1.1.73 // indirect
