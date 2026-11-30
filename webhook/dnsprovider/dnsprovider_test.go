@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/abiondevelopment/external-dns-webhook-abion/internal"
+	"github.com/abiondevelopment/abion-go/abion"
 	"github.com/abiondevelopment/external-dns-webhook-abion/webhook/configuration"
 	"github.com/stretchr/testify/assert"
 	"sigs.k8s.io/external-dns/endpoint"
@@ -12,16 +12,16 @@ import (
 )
 
 type zonesResponse struct {
-	*internal.APIResponse[[]internal.Zone]
+	*abion.APIResponse[[]abion.Zone]
 	err error
 }
 type zoneResponse struct {
-	*internal.APIResponse[*internal.Zone]
+	*abion.APIResponse[*abion.Zone]
 	err error
 }
 
 type patchZoneResponse struct {
-	*internal.APIResponse[*internal.Zone]
+	*abion.APIResponse[*abion.Zone]
 	err error
 }
 
@@ -31,17 +31,17 @@ type mockClient struct {
 	patchZone patchZoneResponse
 }
 
-func (c mockClient) GetZones(ctx context.Context, page *internal.Pagination) (*internal.APIResponse[[]internal.Zone], error) {
+func (c mockClient) GetZones(ctx context.Context, page *abion.PaginationRequest) (*abion.APIResponse[[]abion.Zone], error) {
 	r := c.getZones
 	return r.APIResponse, r.err
 }
 
-func (c mockClient) GetZone(ctx context.Context, name string) (*internal.APIResponse[*internal.Zone], error) {
+func (c mockClient) GetZone(ctx context.Context, name string) (*abion.APIResponse[*abion.Zone], error) {
 	r := c.getZone
 	return r.APIResponse, r.err
 }
 
-func (c mockClient) PatchZone(ctx context.Context, name string, patch internal.ZoneRequest) (*internal.APIResponse[*internal.Zone], error) {
+func (c mockClient) PatchZone(ctx context.Context, name string, patch abion.ZoneRequest) (*abion.APIResponse[*abion.Zone], error) {
 	r := c.patchZone
 	return r.APIResponse, r.err
 }
@@ -78,15 +78,15 @@ func Test_Records(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZones: zonesResponse{
-						APIResponse: &internal.APIResponse[[]internal.Zone]{
-							Meta: &internal.Metadata{
-								Pagination: &internal.Pagination{
+						APIResponse: &abion.APIResponse[[]abion.Zone]{
+							Meta: &abion.Metadata{
+								Pagination: &abion.Pagination{
 									Offset: 0,
 									Limit:  0,
 									Total:  0,
 								},
 							},
-							Data: []internal.Zone{},
+							Data: []abion.Zone{},
 						},
 						err: nil,
 					},
@@ -103,15 +103,15 @@ func Test_Records(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZones: zonesResponse{
-						APIResponse: &internal.APIResponse[[]internal.Zone]{
-							Meta: &internal.Metadata{
-								Pagination: &internal.Pagination{
+						APIResponse: &abion.APIResponse[[]abion.Zone]{
+							Meta: &abion.Metadata{
+								Pagination: &abion.Pagination{
 									Offset: 0,
 									Limit:  1,
 									Total:  1,
 								},
 							},
-							Data: []internal.Zone{
+							Data: []abion.Zone{
 								{
 									Type: "zone",
 									ID:   "abion.test",
@@ -121,16 +121,16 @@ func Test_Records(t *testing.T) {
 						err: nil,
 					},
 					getZone: zoneResponse{
-						APIResponse: &internal.APIResponse[*internal.Zone]{
-							Data: &internal.Zone{
+						APIResponse: &abion.APIResponse[*abion.Zone]{
+							Data: &abion.Zone{
 								Type: "zone",
 								ID:   "abion.test",
-								Attributes: internal.Attributes{
-									Records: map[string]map[string][]internal.Record{
+								Attributes: abion.Attributes{
+									Records: map[string]map[string][]abion.Record{
 										"@": {
 											"A": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "172.16.0.0",
 												},
 											},
@@ -138,7 +138,7 @@ func Test_Records(t *testing.T) {
 										"www": {
 											"A": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "172.16.0.1",
 												},
 											},
@@ -162,7 +162,7 @@ func Test_Records(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZones: zonesResponse{
-						err: &internal.Error{
+						err: &abion.Error{
 							Status:  503,
 							Message: "Service Unavailable",
 						},
@@ -181,15 +181,15 @@ func Test_Records(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZones: zonesResponse{
-						APIResponse: &internal.APIResponse[[]internal.Zone]{
-							Meta: &internal.Metadata{
-								Pagination: &internal.Pagination{
+						APIResponse: &abion.APIResponse[[]abion.Zone]{
+							Meta: &abion.Metadata{
+								Pagination: &abion.Pagination{
 									Offset: 0,
 									Limit:  1,
 									Total:  1,
 								},
 							},
-							Data: []internal.Zone{
+							Data: []abion.Zone{
 								{
 									Type: "zone",
 									ID:   "abion.test",
@@ -199,7 +199,7 @@ func Test_Records(t *testing.T) {
 						err: nil,
 					},
 					getZone: zoneResponse{
-						err: &internal.Error{
+						err: &abion.Error{
 							Status:  503,
 							Message: "Service Unavailable",
 						},
@@ -353,15 +353,15 @@ func Test_populateZoneIdMapper(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZones: zonesResponse{
-						APIResponse: &internal.APIResponse[[]internal.Zone]{
-							Meta: &internal.Metadata{
-								Pagination: &internal.Pagination{
+						APIResponse: &abion.APIResponse[[]abion.Zone]{
+							Meta: &abion.Metadata{
+								Pagination: &abion.Pagination{
 									Offset: 0,
 									Limit:  0,
 									Total:  0,
 								},
 							},
-							Data: []internal.Zone{},
+							Data: []abion.Zone{},
 						},
 						err: nil,
 					},
@@ -381,15 +381,15 @@ func Test_populateZoneIdMapper(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZones: zonesResponse{
-						APIResponse: &internal.APIResponse[[]internal.Zone]{
-							Meta: &internal.Metadata{
-								Pagination: &internal.Pagination{
+						APIResponse: &abion.APIResponse[[]abion.Zone]{
+							Meta: &abion.Metadata{
+								Pagination: &abion.Pagination{
 									Offset: 0,
 									Limit:  1,
 									Total:  1,
 								},
 							},
-							Data: []internal.Zone{
+							Data: []abion.Zone{
 								{
 									Type: "zone",
 									ID:   "abion.test",
@@ -414,15 +414,15 @@ func Test_populateZoneIdMapper(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZones: zonesResponse{
-						APIResponse: &internal.APIResponse[[]internal.Zone]{
-							Meta: &internal.Metadata{
-								Pagination: &internal.Pagination{
+						APIResponse: &abion.APIResponse[[]abion.Zone]{
+							Meta: &abion.Metadata{
+								Pagination: &abion.Pagination{
 									Offset: 0,
 									Limit:  1,
 									Total:  1,
 								},
 							},
-							Data: []internal.Zone{
+							Data: []abion.Zone{
 								{
 									Type: "zone",
 									ID:   "abion.test",
@@ -447,7 +447,7 @@ func Test_populateZoneIdMapper(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZones: zonesResponse{
-						err: &internal.Error{
+						err: &abion.Error{
 							Status:  503,
 							Message: "Service Unavailable",
 						},
@@ -524,16 +524,16 @@ func Test_processCreateActions(t *testing.T) {
 						err:         nil,
 					},
 					getZone: zoneResponse{
-						APIResponse: &internal.APIResponse[*internal.Zone]{
-							Data: &internal.Zone{
+						APIResponse: &abion.APIResponse[*abion.Zone]{
+							Data: &abion.Zone{
 								Type: "zone",
 								ID:   "abion.test",
-								Attributes: internal.Attributes{
-									Records: map[string]map[string][]internal.Record{
+								Attributes: abion.Attributes{
+									Records: map[string]map[string][]abion.Record{
 										"@": {
 											"TXT": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "Existing TXT data",
 												},
 											},
@@ -567,22 +567,22 @@ func Test_processCreateActions(t *testing.T) {
 				Client: &mockClient{
 					patchZone: patchZoneResponse{
 						APIResponse: nil,
-						err: &internal.Error{
+						err: &abion.Error{
 							Status:  503,
 							Message: "Service Unavailable",
 						},
 					},
 					getZone: zoneResponse{
-						APIResponse: &internal.APIResponse[*internal.Zone]{
-							Data: &internal.Zone{
+						APIResponse: &abion.APIResponse[*abion.Zone]{
+							Data: &abion.Zone{
 								Type: "zone",
 								ID:   "abion.test",
-								Attributes: internal.Attributes{
-									Records: map[string]map[string][]internal.Record{
+								Attributes: abion.Attributes{
+									Records: map[string]map[string][]abion.Record{
 										"@": {
 											"TXT": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "Existing TXT data",
 												},
 											},
@@ -651,7 +651,7 @@ func Test_processUpdateActions(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZone: zoneResponse{
-						err: &internal.Error{
+						err: &abion.Error{
 							Status:  503,
 							Message: "Service Unavailable",
 						},
@@ -679,16 +679,16 @@ func Test_processUpdateActions(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZone: zoneResponse{
-						APIResponse: &internal.APIResponse[*internal.Zone]{
-							Data: &internal.Zone{
+						APIResponse: &abion.APIResponse[*abion.Zone]{
+							Data: &abion.Zone{
 								Type: "zone",
 								ID:   "abion.test",
-								Attributes: internal.Attributes{
-									Records: map[string]map[string][]internal.Record{
+								Attributes: abion.Attributes{
+									Records: map[string]map[string][]abion.Record{
 										"@": {
 											"A": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "172.16.0.0",
 												},
 											},
@@ -696,7 +696,7 @@ func Test_processUpdateActions(t *testing.T) {
 										"www": {
 											"A": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "172.16.0.1",
 												},
 											},
@@ -731,16 +731,16 @@ func Test_processUpdateActions(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZone: zoneResponse{
-						APIResponse: &internal.APIResponse[*internal.Zone]{
-							Data: &internal.Zone{
+						APIResponse: &abion.APIResponse[*abion.Zone]{
+							Data: &abion.Zone{
 								Type: "zone",
 								ID:   "abion.test",
-								Attributes: internal.Attributes{
-									Records: map[string]map[string][]internal.Record{
+								Attributes: abion.Attributes{
+									Records: map[string]map[string][]abion.Record{
 										"@": {
 											"A": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "172.16.0.0",
 												},
 											},
@@ -748,7 +748,7 @@ func Test_processUpdateActions(t *testing.T) {
 										"www": {
 											"A": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "172.16.0.1",
 												},
 											},
@@ -761,7 +761,7 @@ func Test_processUpdateActions(t *testing.T) {
 					},
 					patchZone: patchZoneResponse{
 						APIResponse: nil,
-						err: &internal.Error{
+						err: &abion.Error{
 							Status:  503,
 							Message: "Service Unavailable",
 						},
@@ -822,7 +822,7 @@ func Test_processDeleteActions(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZone: zoneResponse{
-						err: &internal.Error{
+						err: &abion.Error{
 							Status:  503,
 							Message: "Service Unavailable",
 						},
@@ -849,16 +849,16 @@ func Test_processDeleteActions(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZone: zoneResponse{
-						APIResponse: &internal.APIResponse[*internal.Zone]{
-							Data: &internal.Zone{
+						APIResponse: &abion.APIResponse[*abion.Zone]{
+							Data: &abion.Zone{
 								Type: "zone",
 								ID:   "abion.test",
-								Attributes: internal.Attributes{
-									Records: map[string]map[string][]internal.Record{
+								Attributes: abion.Attributes{
+									Records: map[string]map[string][]abion.Record{
 										"@": {
 											"A": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "172.16.0.0",
 												},
 											},
@@ -866,7 +866,7 @@ func Test_processDeleteActions(t *testing.T) {
 										"www": {
 											"A": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "172.16.0.1",
 												},
 											},
@@ -900,16 +900,16 @@ func Test_processDeleteActions(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZone: zoneResponse{
-						APIResponse: &internal.APIResponse[*internal.Zone]{
-							Data: &internal.Zone{
+						APIResponse: &abion.APIResponse[*abion.Zone]{
+							Data: &abion.Zone{
 								Type: "zone",
 								ID:   "abion.test",
-								Attributes: internal.Attributes{
-									Records: map[string]map[string][]internal.Record{
+								Attributes: abion.Attributes{
+									Records: map[string]map[string][]abion.Record{
 										"@": {
 											"A": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "172.16.0.0",
 												},
 											},
@@ -917,7 +917,7 @@ func Test_processDeleteActions(t *testing.T) {
 										"www": {
 											"A": {
 												{
-													TTL:  3600,
+													TTL:  new(3600),
 													Data: "172.16.0.1",
 												},
 											},
@@ -930,7 +930,7 @@ func Test_processDeleteActions(t *testing.T) {
 					},
 					patchZone: patchZoneResponse{
 						APIResponse: nil,
-						err: &internal.Error{
+						err: &abion.Error{
 							Status:  503,
 							Message: "Service Unavailable",
 						},
@@ -1190,11 +1190,11 @@ func Test_getFilteredZoneIDs(t *testing.T) {
 			provider: AbionProvider{
 				Client: &mockClient{
 					getZones: zonesResponse{
-						APIResponse: &internal.APIResponse[[]internal.Zone]{
-							Meta: &internal.Metadata{
-								Pagination: &internal.Pagination{Offset: 0, Limit: 2, Total: 2},
+						APIResponse: &abion.APIResponse[[]abion.Zone]{
+							Meta: &abion.Metadata{
+								Pagination: &abion.Pagination{Offset: 0, Limit: 2, Total: 2},
 							},
-							Data: []internal.Zone{
+							Data: []abion.Zone{
 								{ID: "a.com"}, {ID: "b.com"},
 							},
 						},
@@ -1223,11 +1223,11 @@ func Test_getFilteredZoneIDs(t *testing.T) {
 				zoneFilter: []string{"*.example.com"},
 				Client: &mockClient{
 					getZones: zonesResponse{
-						APIResponse: &internal.APIResponse[[]internal.Zone]{
-							Meta: &internal.Metadata{
-								Pagination: &internal.Pagination{Offset: 0, Limit: 3, Total: 3},
+						APIResponse: &abion.APIResponse[[]abion.Zone]{
+							Meta: &abion.Metadata{
+								Pagination: &abion.Pagination{Offset: 0, Limit: 3, Total: 3},
 							},
-							Data: []internal.Zone{
+							Data: []abion.Zone{
 								{ID: "sub.example.com"},
 								{ID: "other.com"},
 								{ID: "deep.sub.example.com"},

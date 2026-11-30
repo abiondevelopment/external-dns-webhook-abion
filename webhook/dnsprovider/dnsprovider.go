@@ -2,11 +2,13 @@ package dnsprovider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
-	"github.com/abiondevelopment/external-dns-webhook-abion/internal"
+	"github.com/abiondevelopment/abion-go/abion"
 	"github.com/abiondevelopment/external-dns-webhook-abion/webhook/configuration"
 	log "github.com/sirupsen/logrus"
 	"sigs.k8s.io/external-dns/endpoint"
@@ -14,16 +16,40 @@ import (
 	"sigs.k8s.io/external-dns/provider"
 )
 
+const abionApiHost = "https://api.abion.com"
+
+type AbionClient interface {
+	GetZones(ctx context.Context, page *abion.PaginationRequest) (*abion.APIResponse[[]abion.Zone], error)
+	GetZone(ctx context.Context, name string) (*abion.APIResponse[*abion.Zone], error)
+	PatchZone(ctx context.Context, name string, requestBody abion.ZoneRequest) (*abion.APIResponse[*abion.Zone], error)
+}
+
+type jsonValue struct{ v any }
+
+func (j jsonValue) String() string {
+	b, _ := json.Marshal(j.v)
+	return string(b)
+}
+
+func (j jsonValue) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.v)
+}
+
 type AbionProvider struct {
 	provider.BaseProvider
-	Client       internal.ApiClient
+	Client       AbionClient
 	DryRun       bool
 	domainFilter *endpoint.DomainFilter
 	zoneFilter   []string
 }
 
 func NewAbionProvider(config *configuration.Configuration) (*AbionProvider, error) {
-	client := *internal.NewAbionClientWithTimeout(config.ApiKey, config.ApiTimeout)
+	// the client timeout is in whole seconds, round up so e.g. 500ms doesn't disable it
+	timeoutSeconds := int(math.Ceil(config.ApiTimeout.Seconds()))
+	client, err := abion.NewAbionClient(abionApiHost, config.ApiKey, timeoutSeconds)
+	if err != nil {
+		return nil, err
+	}
 
 	trimmedDomains := make([]string, 0, len(config.DomainFilter))
 	externalDNSDomains := make([]string, 0, len(config.DomainFilter))
@@ -39,7 +65,7 @@ func NewAbionProvider(config *configuration.Configuration) (*AbionProvider, erro
 	}
 
 	p := &AbionProvider{
-		Client:       &client,
+		Client:       client,
 		DryRun:       config.DryRun,
 		domainFilter: endpoint.NewDomainFilter(externalDNSDomains),
 		zoneFilter:   trimmedDomains,
@@ -71,7 +97,11 @@ func (p *AbionProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, erro
 		for dnsName, record := range zone.Data.Attributes.Records {
 			for recordType, recordDetails := range record {
 				for _, recordDetail := range recordDetails {
-					ep := endpoint.NewEndpointWithTTL(p.getExternalDnsDnsName(dnsName, zoneID), recordType, endpoint.TTL(recordDetail.TTL), recordDetail.Data)
+					var ttl endpoint.TTL
+					if recordDetail.TTL != nil {
+						ttl = endpoint.TTL(*recordDetail.TTL)
+					}
+					ep := endpoint.NewEndpointWithTTL(p.getExternalDnsDnsName(dnsName, zoneID), recordType, ttl, recordDetail.Data)
 					endpoints = append(endpoints, ep)
 				}
 			}
@@ -119,13 +149,13 @@ func (p *AbionProvider) fetchAllZoneIDs(ctx context.Context) ([]string, error) {
 	var zoneIDs []string
 	offset := 0
 	for {
-		page := &internal.Pagination{
+		page := &abion.PaginationRequest{
 			Offset: offset,
 		}
 
 		zonesResponse, err := p.Client.GetZones(ctx, page)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("could not get zones: %w", err)
 		}
 
 		for _, zoneData := range zonesResponse.Data {
@@ -236,13 +266,13 @@ func (p *AbionProvider) processCreateActions(ctx context.Context, createsByDomai
 			return err
 		}
 
-		records := make(map[string]map[string][]internal.Record)
+		records := make(map[string]map[string][]abion.Record)
 
 		for _, createEndpoint := range createEndpoints {
 
 			dnsName := p.getAbionDnsName(createEndpoint.DNSName, zoneId)
 
-			var data []internal.Record
+			var data []abion.Record
 			for _, target := range createEndpoint.Targets {
 				target = p.formatTarget(createEndpoint, target)
 
@@ -250,7 +280,7 @@ func (p *AbionProvider) processCreateActions(ctx context.Context, createsByDomai
 			}
 
 			if records[dnsName] == nil {
-				records[dnsName] = make(map[string][]internal.Record)
+				records[dnsName] = make(map[string][]abion.Record)
 			}
 
 			// add all existing records to make sure to not clear the other zone records on same name level and of same record type
@@ -275,7 +305,7 @@ func (p *AbionProvider) processCreateActions(ctx context.Context, createsByDomai
 		}
 
 		log.WithFields(log.Fields{
-			"records": records,
+			"records": jsonValue{records},
 		}).Debug("Create records")
 
 		if p.DryRun {
@@ -299,13 +329,13 @@ func (p *AbionProvider) processUpdateActions(ctx context.Context, updatesByDomai
 			continue
 		}
 
-		records := make(map[string]map[string][]internal.Record)
+		records := make(map[string]map[string][]abion.Record)
 
 		for _, updateEndpointNew := range updateEndpointsNew {
 
 			dnsName := p.getAbionDnsName(updateEndpointNew.DNSName, zoneId)
 
-			var data []internal.Record
+			var data []abion.Record
 			currentSubDomain, subdomainExist := currentZone.Data.Attributes.Records[dnsName] // subdomain www or @ if root
 			if subdomainExist {
 				currentRecords, recordsExist := currentSubDomain[updateEndpointNew.RecordType] // current records of type TXT, A, etc., on same dns name/subdomain (@, www, etc)
@@ -331,7 +361,7 @@ func (p *AbionProvider) processUpdateActions(ctx context.Context, updatesByDomai
 										if currentRecord.Data == oldTarget { // if any old target matches with current record data, it means it has already been added by the updated (new) changes from external-dns.
 											log.WithFields(
 												log.Fields{
-													"currentRecord": currentRecord,
+													"currentRecord": jsonValue{currentRecord},
 												}).Debug("Don't add this record as an updated version has already been added by the updated (new) changes from external-dns")
 											addRecord = false
 										}
@@ -342,7 +372,7 @@ func (p *AbionProvider) processUpdateActions(ctx context.Context, updatesByDomai
 						if addRecord {
 							log.WithFields(
 								log.Fields{
-									"currentRecord": currentRecord,
+									"currentRecord": jsonValue{currentRecord},
 								}).Debug("Adding current zone record")
 							data = append(data, currentRecord)
 						}
@@ -351,13 +381,13 @@ func (p *AbionProvider) processUpdateActions(ctx context.Context, updatesByDomai
 			}
 
 			if records[dnsName] == nil {
-				records[dnsName] = make(map[string][]internal.Record)
+				records[dnsName] = make(map[string][]abion.Record)
 			}
 			records[dnsName][updateEndpointNew.RecordType] = data
 		}
 
 		log.WithFields(log.Fields{
-			"records": records,
+			"records": jsonValue{records},
 		}).Debug("Update records")
 
 		if p.DryRun {
@@ -381,13 +411,13 @@ func (p *AbionProvider) processDeleteActions(ctx context.Context, deletesByDomai
 			continue
 		}
 
-		records := make(map[string]map[string][]internal.Record)
+		records := make(map[string]map[string][]abion.Record)
 
 		for _, deleteEndpoint := range deleteEndpoints {
 
 			dnsName := p.getAbionDnsName(deleteEndpoint.DNSName, zoneId)
 
-			var data []internal.Record
+			var data []abion.Record
 			currentSubDomain, subDomainExist := currentZone.Data.Attributes.Records[dnsName] // subdomain www or @ if root
 			if subDomainExist {
 				existingRecordsForRecordType, recordsExist := currentSubDomain[deleteEndpoint.RecordType]
@@ -398,7 +428,7 @@ func (p *AbionProvider) processDeleteActions(ctx context.Context, deletesByDomai
 						targets = append(targets, target)
 					}
 
-					remainingRecords := slices.DeleteFunc(existingRecordsForRecordType, func(r internal.Record) bool {
+					remainingRecords := slices.DeleteFunc(existingRecordsForRecordType, func(r abion.Record) bool {
 						return slices.Contains(targets, r.Data)
 					})
 					data = remainingRecords
@@ -406,12 +436,12 @@ func (p *AbionProvider) processDeleteActions(ctx context.Context, deletesByDomai
 			}
 
 			if records[dnsName] == nil {
-				records[dnsName] = make(map[string][]internal.Record)
+				records[dnsName] = make(map[string][]abion.Record)
 			}
 			records[dnsName][deleteEndpoint.RecordType] = data
 		}
 		log.WithFields(log.Fields{
-			"records": records,
+			"records": jsonValue{records},
 		}).Debug("Delete records")
 
 		if p.DryRun {
@@ -426,12 +456,12 @@ func (p *AbionProvider) processDeleteActions(ctx context.Context, deletesByDomai
 	return nil
 }
 
-func (p *AbionProvider) submitPatchZone(ctx context.Context, zoneId string, records map[string]map[string][]internal.Record) error {
-	patchRequest := internal.ZoneRequest{
-		Data: internal.Zone{
+func (p *AbionProvider) submitPatchZone(ctx context.Context, zoneId string, records map[string]map[string][]abion.Record) error {
+	patchRequest := abion.ZoneRequest{
+		Data: abion.Zone{
 			Type: "zone",
 			ID:   zoneId,
-			Attributes: internal.Attributes{
+			Attributes: abion.Attributes{
 				Records: records,
 			},
 		},
@@ -452,10 +482,10 @@ func (p *AbionProvider) formatTarget(endpoint *endpoint.Endpoint, target string)
 	return target
 }
 
-func (p *AbionProvider) createRecord(createEndpoint *endpoint.Endpoint, target string) internal.Record {
-	record := internal.Record{Data: target}
+func (p *AbionProvider) createRecord(createEndpoint *endpoint.Endpoint, target string) abion.Record {
+	record := abion.Record{Data: target}
 	if createEndpoint.RecordTTL.IsConfigured() {
-		record.TTL = int(createEndpoint.RecordTTL)
+		record.TTL = new(int(createEndpoint.RecordTTL))
 	}
 	return record
 }
