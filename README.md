@@ -77,6 +77,35 @@ please check the [kubernetes-sigs helm chart] config and for Abion webhook speci
     helm repo add external-dns https://kubernetes-sigs.github.io/external-dns/
     helm install external-dns-abion external-dns/external-dns -f external-dns-abion-values.yaml --version 1.24.0
 
+# Upgrading to 2.0.0
+Version 2.0.0 requires a newer external-dns Helm chart and changes how the webhook serves its health check.
+Check the following before upgrading an existing installation:
+
+1. **Upgrade the external-dns Helm chart to 1.15.0 or newer (1.24.0 recommended).**
+   The webhook now serves `/healthz` on a separate port `8080` (`HEALTH_HOST`/`HEALTH_PORT`) and keeps its API on
+   `localhost:8888`, as recommended by the [external-dns webhook provider docs]. Charts older than 1.15.0 probe port
+   `8888` and the webhook container will keep restarting.
+2. **Remove `SERVER_HOST=0.0.0.0` from your values.** It was only needed for the health probes in older charts and now
+   exposes the unauthenticated webhook API to the cluster.
+3. **Switch to the new annotation name.** external-dns 0.22.0 and newer (chart 1.24.0 installs 0.24.0) no longer reads
+   annotations starting with `external-dns.alpha.kubernetes.io/`. It then thinks those services no longer need a DNS
+   record and, with `policy: sync`, **deletes the record**. Use one of these ways to avoid that:
+   - **Add the new annotation before upgrading.** Give each resource both annotations, e.g.
+     `external-dns.alpha.kubernetes.io/hostname` and `external-dns.kubernetes.io/hostname` with the same value.
+     Upgrade, then remove the old annotation.
+   - **Or let external-dns read the old name for now.** Add this to your values, and remove it once all resources use
+     the new annotation name:
+
+         extraArgs:
+           - --enable-legacy-annotation-prefix
+
+4. **Use the values file from the GitHub release.** The image tag is no longer set in
+   [deploy/external-dns-abion-values.yaml](deploy/external-dns-abion-values.yaml); the values file attached to each
+   [GitHub release] has it set to that release.
+
+If you are unsure, test the upgrade with `DRY_RUN=true` and `ABION_DEBUG=true` first: the webhook then logs the
+changes it would make without applying them.
+
 # Environment variables
 
 The following environment variables are available for Abion External DNS Webhook:
@@ -139,4 +168,5 @@ The following environment variables are available for Abion External DNS Webhook
 [Docker Hub]: https://hub.docker.com/r/abiondevelopment/external-dns-webhook-abion
 [GitHub release]: https://github.com/abiondevelopment/external-dns-webhook-abion/releases
 [ExternalDNS]: https://github.com/kubernetes-sigs/external-dns
+[external-dns webhook provider docs]: https://kubernetes-sigs.github.io/external-dns/latest/docs/tutorials/webhook-provider/
 [kubernetes-sigs helm chart]: https://github.com/kubernetes-sigs/external-dns/blob/master/charts/external-dns/README.md#values
