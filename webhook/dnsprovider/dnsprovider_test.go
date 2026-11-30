@@ -30,6 +30,8 @@ type mockClient struct {
 	getZones  zonesResponse
 	getZone   zoneResponse
 	patchZone patchZoneResponse
+	// patchRequests collects the requests sent to PatchZone, if set
+	patchRequests *[]abion.ZoneRequest
 }
 
 func (c mockClient) GetZones(ctx context.Context, page *abion.PaginationRequest) (*abion.APIResponse[[]abion.Zone], error) {
@@ -43,6 +45,9 @@ func (c mockClient) GetZone(ctx context.Context, name string) (*abion.APIRespons
 }
 
 func (c mockClient) PatchZone(ctx context.Context, name string, patch abion.ZoneRequest) (*abion.APIResponse[*abion.Zone], error) {
+	if c.patchRequests != nil {
+		*c.patchRequests = append(*c.patchRequests, patch)
+	}
 	r := c.patchZone
 	return r.APIResponse, r.err
 }
@@ -583,485 +588,201 @@ func Test_populateZoneIdMapper(t *testing.T) {
 	}
 }
 
-func Test_processCreateActions(t *testing.T) {
-	type testCase struct {
-		name            string
-		createsByDomain map[string][]*endpoint.Endpoint
-		provider        AbionProvider
-		expected        struct {
-			err bool
-		}
-	}
+func Test_ApplyChanges(t *testing.T) {
+	heritageOwnerA := "heritage=external-dns,external-dns/owner=a"
+	heritageOwnerB := "heritage=external-dns,external-dns/owner=b"
 
-	run := func(t *testing.T, tc testCase) {
-		err := tc.provider.processCreateActions(context.Background(), tc.createsByDomain)
-		checkError(t, err, tc.expected.err)
-	}
-
-	testCases := []testCase{
+	testCases := []struct {
+		name          string
+		zoneRecords   map[string]map[string][]abion.Record
+		changes       plan.Changes
+		expectRecords map[string]map[string][]abion.Record
+	}{
 		{
-			name:     "No records",
-			provider: AbionProvider{},
-			expected: struct {
-				err bool
-			}{
-				err: false,
+			name:    "create on a new name",
+			changes: plan.Changes{Create: []*endpoint.Endpoint{endpoint.NewEndpointWithTTL("www.abion.test", "A", 300, "1.1.1.1")}},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"A": {{Data: "1.1.1.1", TTL: new(300)}}},
 			},
 		},
 		{
-			name: "records created",
-			createsByDomain: map[string][]*endpoint.Endpoint{
-				"abion.test": {
-					{
-						DNSName:    "abion.test",
-						Targets:    endpoint.Targets{"172.16.0.0"},
-						RecordType: "A",
-					},
-					{
-						DNSName:    "abion.test",
-						Targets:    endpoint.Targets{"test.abion.test"},
-						RecordType: "CNAME",
-					},
-					{
-						DNSName:    "www.abion.test",
-						Targets:    endpoint.Targets{"172.16.0.1"},
-						RecordType: "A",
-					},
-				},
-			},
-			provider: AbionProvider{
-				Client: &mockClient{
-					patchZone: patchZoneResponse{
-						APIResponse: nil,
-						err:         nil,
-					},
-					getZone: zoneResponse{
-						APIResponse: &abion.APIResponse[*abion.Zone]{
-							Data: &abion.Zone{
-								Type: "zone",
-								ID:   "abion.test",
-								Attributes: abion.Attributes{
-									Records: map[string]map[string][]abion.Record{
-										"@": {
-											"TXT": {
-												{
-													TTL:  new(3600),
-													Data: "Existing TXT data",
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-						err: nil,
-					},
-				},
-			},
-			expected: struct {
-				err bool
-			}{
-				err: false,
+			name:        "create keeps existing values of the same name and type",
+			zoneRecords: map[string]map[string][]abion.Record{"www": {"A": {{Data: "9.9.9.9"}}}},
+			changes:     plan.Changes{Create: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "A", "1.1.1.1")}},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"A": {{Data: "9.9.9.9"}, {Data: "1.1.1.1"}}},
 			},
 		},
 		{
-			name: "error patching zone",
-			createsByDomain: map[string][]*endpoint.Endpoint{
-				"abion.test": {
-					{
-						DNSName:    "abion.test",
-						Targets:    endpoint.Targets{"172.16.0.0"},
-						RecordType: "A",
-					},
-				},
+			name:        "create of an existing value does not duplicate it",
+			zoneRecords: map[string]map[string][]abion.Record{"www": {"A": {{Data: "1.1.1.1"}}}},
+			changes:     plan.Changes{Create: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "A", "1.1.1.1")}},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"A": {{Data: "1.1.1.1"}}},
 			},
-			provider: AbionProvider{
-				Client: &mockClient{
-					patchZone: patchZoneResponse{
-						APIResponse: nil,
-						err: &abion.Error{
-							Status:  503,
-							Message: "Service Unavailable",
-						},
-					},
-					getZone: zoneResponse{
-						APIResponse: &abion.APIResponse[*abion.Zone]{
-							Data: &abion.Zone{
-								Type: "zone",
-								ID:   "abion.test",
-								Attributes: abion.Attributes{
-									Records: map[string]map[string][]abion.Record{
-										"@": {
-											"TXT": {
-												{
-													TTL:  new(3600),
-													Data: "Existing TXT data",
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-						err: nil,
-					},
-				},
+		},
+		{
+			name: "several creates on the same name and type",
+			changes: plan.Changes{Create: []*endpoint.Endpoint{
+				endpoint.NewEndpoint("www.abion.test", "TXT", "x"),
+				endpoint.NewEndpoint("www.abion.test", "TXT", "y"),
+			}},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"TXT": {{Data: "x"}, {Data: "y"}}},
 			},
-			expected: struct {
-				err bool
-			}{
-				err: true,
+		},
+		{
+			name:        "update replaces the old values",
+			zoneRecords: map[string]map[string][]abion.Record{"www": {"A": {{Data: "1.1.1.1"}}}},
+			changes: plan.Changes{
+				UpdateOld: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "A", "1.1.1.1")},
+				UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpointWithTTL("www.abion.test", "A", 600, "2.2.2.2")},
+			},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"A": {{Data: "2.2.2.2", TTL: new(600)}}},
+			},
+		},
+		{
+			name:        "update only removes old values of its own name",
+			zoneRecords: map[string]map[string][]abion.Record{"api": {"A": {{Data: "5.5.5.5"}}}, "www": {"A": {{Data: "1.1.1.1"}, {Data: "5.5.5.5"}}}},
+			changes: plan.Changes{
+				UpdateOld: []*endpoint.Endpoint{endpoint.NewEndpoint("api.abion.test", "A", "5.5.5.5"), endpoint.NewEndpoint("www.abion.test", "A", "1.1.1.1")},
+				UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpoint("api.abion.test", "A", "6.6.6.6"), endpoint.NewEndpoint("www.abion.test", "A", "2.2.2.2")},
+			},
+			expectRecords: map[string]map[string][]abion.Record{
+				"api": {"A": {{Data: "6.6.6.6"}}},
+				"www": {"A": {{Data: "5.5.5.5"}, {Data: "2.2.2.2"}}},
+			},
+		},
+		{
+			name: "update of a record removed in Abion writes the new values",
+			changes: plan.Changes{
+				UpdateOld: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "A", "1.1.1.1")},
+				UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "A", "2.2.2.2")},
+			},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"A": {{Data: "2.2.2.2"}}},
+			},
+		},
+		{
+			name:        "update keeps comments and TTL of values that stay",
+			zoneRecords: map[string]map[string][]abion.Record{"www": {"A": {{Data: "1.1.1.1", TTL: new(300), Comments: new("lb1")}, {Data: "2.2.2.2"}}}},
+			changes: plan.Changes{
+				UpdateOld: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "A", "1.1.1.1", "2.2.2.2")},
+				UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "A", "1.1.1.1", "3.3.3.3")},
+			},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"A": {{Data: "1.1.1.1", TTL: new(300), Comments: new("lb1")}, {Data: "3.3.3.3"}}},
+			},
+		},
+		{
+			name:        "update with a configured TTL overwrites the TTL but keeps comments",
+			zoneRecords: map[string]map[string][]abion.Record{"www": {"A": {{Data: "1.1.1.1", TTL: new(300), Comments: new("lb1")}}}},
+			changes: plan.Changes{
+				UpdateOld: []*endpoint.Endpoint{endpoint.NewEndpointWithTTL("www.abion.test", "A", 300, "1.1.1.1")},
+				UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpointWithTTL("www.abion.test", "A", 600, "1.1.1.1")},
+			},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"A": {{Data: "1.1.1.1", TTL: new(600), Comments: new("lb1")}}},
+			},
+		},
+		{
+			name:        "update of one TXT value keeps the other TXT values",
+			zoneRecords: map[string]map[string][]abion.Record{"www": {"TXT": {{Data: "v=spf1 -all"}, {Data: heritageOwnerA}}}},
+			changes: plan.Changes{
+				UpdateOld: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "TXT", heritageOwnerA)},
+				UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "TXT", heritageOwnerB)},
+			},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"TXT": {{Data: "v=spf1 -all"}, {Data: heritageOwnerB}}},
+			},
+		},
+		{
+			name:        "several deletes on the same name and type",
+			zoneRecords: map[string]map[string][]abion.Record{"www": {"TXT": {{Data: "a"}, {Data: "b"}, {Data: "c"}}}},
+			changes: plan.Changes{Delete: []*endpoint.Endpoint{
+				endpoint.NewEndpoint("www.abion.test", "TXT", "a"),
+				endpoint.NewEndpoint("www.abion.test", "TXT", "b"),
+			}},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"TXT": {{Data: "c"}}},
+			},
+		},
+		{
+			name:        "delete of all values sends an empty list",
+			zoneRecords: map[string]map[string][]abion.Record{"www": {"A": {{Data: "1.1.1.1"}}}, "@": {"A": {{Data: "2.2.2.2"}}}},
+			changes:     plan.Changes{Delete: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "A", "1.1.1.1")}},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"A": {}},
+			},
+		},
+		{
+			name:        "CNAME targets get a trailing dot",
+			zoneRecords: map[string]map[string][]abion.Record{"www": {"CNAME": {{Data: "old.example.com."}}}},
+			changes: plan.Changes{
+				UpdateOld: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "CNAME", "old.example.com")},
+				UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "CNAME", "new.example.com")},
+			},
+			expectRecords: map[string]map[string][]abion.Record{
+				"www": {"CNAME": {{Data: "new.example.com."}}},
 			},
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			run(t, tc)
+			var patchRequests []abion.ZoneRequest
+			p := AbionProvider{
+				zoneFilter: []string{"abion.test"},
+				Client: &mockClient{
+					getZone: zoneResponse{
+						APIResponse: &abion.APIResponse[*abion.Zone]{
+							Data: &abion.Zone{ID: "abion.test", Attributes: abion.Attributes{Records: tc.zoneRecords}},
+						},
+					},
+					patchRequests: &patchRequests,
+				},
+			}
+
+			err := p.ApplyChanges(context.Background(), &tc.changes)
+
+			assert.NoError(t, err)
+			if assert.Len(t, patchRequests, 1) {
+				assert.Equal(t, tc.expectRecords, patchRequests[0].Data.Attributes.Records)
+			}
 		})
 	}
 }
 
-func Test_processUpdateActions(t *testing.T) {
-	type testCase struct {
-		name               string
-		updatesByDomain    map[string][]*endpoint.Endpoint
-		updatesByDomainOld map[string][]*endpoint.Endpoint
-		provider           AbionProvider
-		expected           struct {
-			err bool
-		}
-	}
+func Test_ApplyChanges_Errors(t *testing.T) {
+	changes := &plan.Changes{Delete: []*endpoint.Endpoint{endpoint.NewEndpoint("www.abion.test", "A", "1.1.1.1")}}
+	zone := zoneResponse{APIResponse: &abion.APIResponse[*abion.Zone]{Data: &abion.Zone{ID: "abion.test"}}}
+	unavailable := &abion.Error{Status: 503, Message: "Service Unavailable"}
 
-	run := func(t *testing.T, tc testCase) {
-		err := tc.provider.processUpdateActions(context.Background(), tc.updatesByDomain, tc.updatesByDomainOld)
-		checkError(t, err, tc.expected.err)
-	}
+	t.Run("error fetching zone is returned", func(t *testing.T) {
+		p := AbionProvider{zoneFilter: []string{"abion.test"}, Client: &mockClient{getZone: zoneResponse{err: unavailable}}}
+		assert.Error(t, p.ApplyChanges(context.Background(), changes))
+	})
 
-	testCases := []testCase{
-		{
-			name:     "No records",
-			provider: AbionProvider{},
-			expected: struct {
-				err bool
-			}{
-				err: false,
-			},
-		},
-		{
-			name: "error fetching zone",
-			updatesByDomain: map[string][]*endpoint.Endpoint{
-				"abion.test": {
-					{
-						DNSName:    "abion.test",
-						Targets:    endpoint.Targets{"172.16.0.0"},
-						RecordType: "A",
-					},
-				},
-			},
-			updatesByDomainOld: map[string][]*endpoint.Endpoint{},
-			provider: AbionProvider{
-				Client: &mockClient{
-					getZone: zoneResponse{
-						err: &abion.Error{
-							Status:  503,
-							Message: "Service Unavailable",
-						},
-					},
-				},
-			},
-			expected: struct {
-				err bool
-			}{
-				err: false,
-			},
-		},
-		{
-			name: "update zone",
-			updatesByDomain: map[string][]*endpoint.Endpoint{
-				"abion.test": {
-					{
-						DNSName:    "abion.test",
-						Targets:    endpoint.Targets{"172.16.0.1"},
-						RecordType: "A",
-					},
-				},
-			},
-			updatesByDomainOld: map[string][]*endpoint.Endpoint{},
-			provider: AbionProvider{
-				Client: &mockClient{
-					getZone: zoneResponse{
-						APIResponse: &abion.APIResponse[*abion.Zone]{
-							Data: &abion.Zone{
-								Type: "zone",
-								ID:   "abion.test",
-								Attributes: abion.Attributes{
-									Records: map[string]map[string][]abion.Record{
-										"@": {
-											"A": {
-												{
-													TTL:  new(3600),
-													Data: "172.16.0.0",
-												},
-											},
-										},
-										"www": {
-											"A": {
-												{
-													TTL:  new(3600),
-													Data: "172.16.0.1",
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-						err: nil,
-					},
-					patchZone: patchZoneResponse{},
-				},
-			},
-			expected: struct {
-				err bool
-			}{
-				err: false,
-			},
-		},
-		{
-			name: "error patching zone",
-			updatesByDomain: map[string][]*endpoint.Endpoint{
-				"abion.test": {
-					{
-						DNSName:    "abion.test",
-						Targets:    endpoint.Targets{"172.16.0.1"},
-						RecordType: "A",
-					},
-				},
-			},
-			updatesByDomainOld: map[string][]*endpoint.Endpoint{},
-			provider: AbionProvider{
-				Client: &mockClient{
-					getZone: zoneResponse{
-						APIResponse: &abion.APIResponse[*abion.Zone]{
-							Data: &abion.Zone{
-								Type: "zone",
-								ID:   "abion.test",
-								Attributes: abion.Attributes{
-									Records: map[string]map[string][]abion.Record{
-										"@": {
-											"A": {
-												{
-													TTL:  new(3600),
-													Data: "172.16.0.0",
-												},
-											},
-										},
-										"www": {
-											"A": {
-												{
-													TTL:  new(3600),
-													Data: "172.16.0.1",
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-						err: nil,
-					},
-					patchZone: patchZoneResponse{
-						APIResponse: nil,
-						err: &abion.Error{
-							Status:  503,
-							Message: "Service Unavailable",
-						},
-					},
-				},
-			},
-			expected: struct {
-				err bool
-			}{
-				err: true,
-			},
-		},
-	}
+	t.Run("error patching zone is returned", func(t *testing.T) {
+		p := AbionProvider{zoneFilter: []string{"abion.test"}, Client: &mockClient{getZone: zone, patchZone: patchZoneResponse{err: unavailable}}}
+		assert.Error(t, p.ApplyChanges(context.Background(), changes))
+	})
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			run(t, tc)
-		})
-	}
-}
+	t.Run("dry run does not patch", func(t *testing.T) {
+		var patchRequests []abion.ZoneRequest
+		p := AbionProvider{DryRun: true, zoneFilter: []string{"abion.test"}, Client: &mockClient{getZone: zone, patchRequests: &patchRequests}}
+		assert.NoError(t, p.ApplyChanges(context.Background(), changes))
+		assert.Empty(t, patchRequests)
+	})
 
-func Test_processDeleteActions(t *testing.T) {
-	type testCase struct {
-		name            string
-		deletesByDomain map[string][]*endpoint.Endpoint
-		provider        AbionProvider
-		expected        struct {
-			err bool
-		}
-	}
-
-	run := func(t *testing.T, tc testCase) {
-		err := tc.provider.processDeleteActions(context.Background(), tc.deletesByDomain)
-		checkError(t, err, tc.expected.err)
-	}
-
-	testCases := []testCase{
-		{
-			name:     "No records",
-			provider: AbionProvider{},
-			expected: struct {
-				err bool
-			}{
-				err: false,
-			},
-		},
-		{
-			name: "error fetching zone",
-			deletesByDomain: map[string][]*endpoint.Endpoint{
-				"abion.test": {
-					{
-						DNSName:    "abion.test",
-						Targets:    endpoint.Targets{"172.16.0.0"},
-						RecordType: "A",
-					},
-				},
-			},
-			provider: AbionProvider{
-				Client: &mockClient{
-					getZone: zoneResponse{
-						err: &abion.Error{
-							Status:  503,
-							Message: "Service Unavailable",
-						},
-					},
-				},
-			},
-			expected: struct {
-				err bool
-			}{
-				err: false,
-			},
-		},
-		{
-			name: "delete zone record",
-			deletesByDomain: map[string][]*endpoint.Endpoint{
-				"abion.test": {
-					{
-						DNSName:    "abion.test",
-						Targets:    endpoint.Targets{"172.16.0.0"},
-						RecordType: "A",
-					},
-				},
-			},
-			provider: AbionProvider{
-				Client: &mockClient{
-					getZone: zoneResponse{
-						APIResponse: &abion.APIResponse[*abion.Zone]{
-							Data: &abion.Zone{
-								Type: "zone",
-								ID:   "abion.test",
-								Attributes: abion.Attributes{
-									Records: map[string]map[string][]abion.Record{
-										"@": {
-											"A": {
-												{
-													TTL:  new(3600),
-													Data: "172.16.0.0",
-												},
-											},
-										},
-										"www": {
-											"A": {
-												{
-													TTL:  new(3600),
-													Data: "172.16.0.1",
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-						err: nil,
-					},
-					patchZone: patchZoneResponse{},
-				},
-			},
-			expected: struct {
-				err bool
-			}{
-				err: false,
-			},
-		},
-		{
-			name: "error patching zone",
-			deletesByDomain: map[string][]*endpoint.Endpoint{
-				"abion.test": {
-					{
-						DNSName:    "abion.test",
-						Targets:    endpoint.Targets{"172.16.0.0"},
-						RecordType: "A",
-					},
-				},
-			},
-			provider: AbionProvider{
-				Client: &mockClient{
-					getZone: zoneResponse{
-						APIResponse: &abion.APIResponse[*abion.Zone]{
-							Data: &abion.Zone{
-								Type: "zone",
-								ID:   "abion.test",
-								Attributes: abion.Attributes{
-									Records: map[string]map[string][]abion.Record{
-										"@": {
-											"A": {
-												{
-													TTL:  new(3600),
-													Data: "172.16.0.0",
-												},
-											},
-										},
-										"www": {
-											"A": {
-												{
-													TTL:  new(3600),
-													Data: "172.16.0.1",
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-						err: nil,
-					},
-					patchZone: patchZoneResponse{
-						APIResponse: nil,
-						err: &abion.Error{
-							Status:  503,
-							Message: "Service Unavailable",
-						},
-					},
-				},
-			},
-			expected: struct {
-				err bool
-			}{
-				err: true,
-			},
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			run(t, tc)
-		})
-	}
+	t.Run("changes outside the managed zones are skipped", func(t *testing.T) {
+		var patchRequests []abion.ZoneRequest
+		p := AbionProvider{zoneFilter: []string{"abion.test"}, Client: &mockClient{getZone: zone, patchRequests: &patchRequests}}
+		other := &plan.Changes{Create: []*endpoint.Endpoint{endpoint.NewEndpoint("www.other.test", "A", "1.1.1.1")}}
+		assert.NoError(t, p.ApplyChanges(context.Background(), other))
+		assert.Empty(t, patchRequests)
+	})
 }
 
 func Test_formatTarget(t *testing.T) {
