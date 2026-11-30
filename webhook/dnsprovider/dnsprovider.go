@@ -259,30 +259,88 @@ func (p *AbionProvider) endpointsByZone(zoneNameIDMapper provider.ZoneIDName, en
 	return endpointsByZone
 }
 
-// ApplyChanges applies a given set of changes for zones
+// ApplyChanges applies a given set of changes for zones.
+// Deleted and old updated values are removed, and created and new updated values are added, with one patch per zone.
 func (p *AbionProvider) ApplyChanges(ctx context.Context, changes *plan.Changes) error {
 	zoneNameIDMapper, err := p.populateZoneIdMapper(ctx)
 	if err != nil {
 		return err
 	}
 
-	createsByDomain := p.endpointsByZone(zoneNameIDMapper, changes.Create)
-	updatesByDomainNew := p.endpointsByZone(zoneNameIDMapper, changes.UpdateNew)
-	updatesByDomainOld := p.endpointsByZone(zoneNameIDMapper, changes.UpdateOld)
-	deletesByDomain := p.endpointsByZone(zoneNameIDMapper, changes.Delete)
+	removalsByZone := p.endpointsByZone(zoneNameIDMapper, slices.Concat(changes.Delete, changes.UpdateOld))
+	additionsByZone := p.endpointsByZone(zoneNameIDMapper, slices.Concat(changes.Create, changes.UpdateNew))
 
-	if err := p.processCreateActions(ctx, createsByDomain); err != nil {
-		return err
+	zoneIDs := make(map[string]struct{}, len(removalsByZone)+len(additionsByZone))
+	for zoneID := range removalsByZone {
+		zoneIDs[zoneID] = struct{}{}
+	}
+	for zoneID := range additionsByZone {
+		zoneIDs[zoneID] = struct{}{}
 	}
 
-	if err := p.processUpdateActions(ctx, updatesByDomainNew, updatesByDomainOld); err != nil {
-		return err
-	}
-
-	if err := p.processDeleteActions(ctx, deletesByDomain); err != nil {
-		return err
+	for zoneID := range zoneIDs {
+		if err := p.applyZoneChanges(ctx, zoneID, removalsByZone[zoneID], additionsByZone[zoneID]); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// applyZoneChanges starts from the current values of every changed name and type in the zone,
+// removes the removal targets, adds the addition targets and patches the result.
+func (p *AbionProvider) applyZoneChanges(ctx context.Context, zoneID string, removals []*endpoint.Endpoint, additions []*endpoint.Endpoint) error {
+	zone, err := p.Client.GetZone(ctx, zoneID)
+	if err != nil {
+		return err
+	}
+	currentRecordsByDnsName := zone.Data.Attributes.Records
+
+	recordsByDnsName := make(map[string]map[string][]abion.Record)
+	changedRecords := func(ep *endpoint.Endpoint) (string, []abion.Record) {
+		dnsName := p.getAbionDnsName(ep.DNSName, zoneID)
+		if recordsByDnsName[dnsName] == nil {
+			recordsByDnsName[dnsName] = make(map[string][]abion.Record)
+		}
+		records, ok := recordsByDnsName[dnsName][ep.RecordType]
+		if !ok {
+			// copy, so the current zone records are never modified
+			records = slices.Clone(currentRecordsByDnsName[dnsName][ep.RecordType])
+		}
+		return dnsName, records
+	}
+
+	for _, ep := range removals {
+		dnsName, records := changedRecords(ep)
+		for _, target := range ep.Targets {
+			records = removeRecord(records, p.formatTarget(ep, target))
+		}
+		recordsByDnsName[dnsName][ep.RecordType] = records
+	}
+
+	for _, ep := range additions {
+		dnsName, records := changedRecords(ep)
+		for _, target := range ep.Targets {
+			target = p.formatTarget(ep, target)
+			records = append(removeRecord(records, target), p.createRecord(ep, target, currentRecordsByDnsName[dnsName][ep.RecordType]))
+		}
+		recordsByDnsName[dnsName][ep.RecordType] = records
+	}
+
+	log.WithFields(log.Fields{
+		"zone":    zoneID,
+		"records": jsonValue{recordsByDnsName},
+	}).Debug("Apply changes")
+
+	if p.DryRun {
+		return nil
+	}
+	return p.submitPatchZone(ctx, zoneID, recordsByDnsName)
+}
+
+func removeRecord(records []abion.Record, data string) []abion.Record {
+	return slices.DeleteFunc(records, func(r abion.Record) bool {
+		return r.Data == data
+	})
 }
 
 func (p *AbionProvider) populateZoneIdMapper(ctx context.Context) (provider.ZoneIDName, error) {
@@ -296,204 +354,6 @@ func (p *AbionProvider) populateZoneIdMapper(ctx context.Context) (provider.Zone
 		zoneNameIDMapper.Add(zoneId, zoneId)
 	}
 	return zoneNameIDMapper, nil
-}
-
-func (p *AbionProvider) processCreateActions(ctx context.Context, createsByDomain map[string][]*endpoint.Endpoint) error {
-	for zoneId, createEndpoints := range createsByDomain {
-
-		zone, err := p.Client.GetZone(ctx, zoneId)
-		if err != nil {
-			return err
-		}
-
-		records := make(map[string]map[string][]abion.Record)
-
-		for _, createEndpoint := range createEndpoints {
-
-			dnsName := p.getAbionDnsName(createEndpoint.DNSName, zoneId)
-
-			var data []abion.Record
-			for _, target := range createEndpoint.Targets {
-				target = p.formatTarget(createEndpoint, target)
-
-				data = append(data, p.createRecord(createEndpoint, target))
-			}
-
-			if records[dnsName] == nil {
-				records[dnsName] = make(map[string][]abion.Record)
-			}
-
-			// add all existing records to make sure to not clear the other zone records on same name level and of same record type
-			log.WithFields(
-				log.Fields{
-					"dnsName": dnsName,
-				}).Debug("Checking existing zone records on name level")
-			existingRecordsByDNSName, ok := zone.Data.Attributes.Records[dnsName]
-			if ok {
-				log.WithFields(
-					log.Fields{
-						"dnsName":    dnsName,
-						"recordType": createEndpoint.RecordType,
-					}).Debug("Checking existing zone records of same record type on same dns name level")
-				existingRecordsOfSameRecordType, ok := existingRecordsByDNSName[createEndpoint.RecordType]
-				if ok {
-					data = append(data, existingRecordsOfSameRecordType...)
-				}
-			}
-
-			records[dnsName][createEndpoint.RecordType] = data
-		}
-
-		log.WithFields(log.Fields{
-			"records": jsonValue{records},
-		}).Debug("Create records")
-
-		if p.DryRun {
-			continue
-		}
-
-		err = p.submitPatchZone(ctx, zoneId, records)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (p *AbionProvider) processUpdateActions(ctx context.Context, updatesByDomainNew map[string][]*endpoint.Endpoint, updatesByDomainOld map[string][]*endpoint.Endpoint) error {
-	for zoneId, updateEndpointsNew := range updatesByDomainNew {
-
-		currentZone, err := p.Client.GetZone(ctx, zoneId)
-		if err != nil {
-			log.Warnf("unable to get zone: %s, error: %v", zoneId, err)
-			continue
-		}
-
-		records := make(map[string]map[string][]abion.Record)
-
-		for _, updateEndpointNew := range updateEndpointsNew {
-
-			dnsName := p.getAbionDnsName(updateEndpointNew.DNSName, zoneId)
-
-			var data []abion.Record
-			currentSubDomain, subdomainExist := currentZone.Data.Attributes.Records[dnsName] // subdomain www or @ if root
-			if subdomainExist {
-				currentRecords, recordsExist := currentSubDomain[updateEndpointNew.RecordType] // current records of type TXT, A, etc., on same dns name/subdomain (@, www, etc)
-				if recordsExist {
-					for _, target := range updateEndpointNew.Targets {
-						// always add the updated (new) changes from external-dns
-						target = p.formatTarget(updateEndpointNew, target)
-						log.WithFields(
-							log.Fields{
-								"recordType": updateEndpointNew.RecordType,
-								"target":     target,
-							}).Debug("Adding updated (new) zone record")
-						data = append(data, p.createRecord(updateEndpointNew, target))
-					}
-					for _, currentRecord := range currentRecords {
-						// need to add all the current records which are not included in update (old) changes
-						addRecord := true
-						for _, updateEndpointsOld := range updatesByDomainOld {
-							for _, updateEndpointOld := range updateEndpointsOld {
-								if updateEndpointOld.RecordType == updateEndpointNew.RecordType { // make sure compare same record type
-									for _, oldTarget := range updateEndpointOld.Targets {
-										oldTarget = p.formatTarget(updateEndpointOld, oldTarget)
-										if currentRecord.Data == oldTarget { // if any old target matches with current record data, it means it has already been added by the updated (new) changes from external-dns.
-											log.WithFields(
-												log.Fields{
-													"currentRecord": jsonValue{currentRecord},
-												}).Debug("Don't add this record as an updated version has already been added by the updated (new) changes from external-dns")
-											addRecord = false
-										}
-									}
-								}
-							}
-						}
-						if addRecord {
-							log.WithFields(
-								log.Fields{
-									"currentRecord": jsonValue{currentRecord},
-								}).Debug("Adding current zone record")
-							data = append(data, currentRecord)
-						}
-					}
-				}
-			}
-
-			if records[dnsName] == nil {
-				records[dnsName] = make(map[string][]abion.Record)
-			}
-			records[dnsName][updateEndpointNew.RecordType] = data
-		}
-
-		log.WithFields(log.Fields{
-			"records": jsonValue{records},
-		}).Debug("Update records")
-
-		if p.DryRun {
-			continue
-		}
-
-		err = p.submitPatchZone(ctx, zoneId, records)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (p *AbionProvider) processDeleteActions(ctx context.Context, deletesByDomain map[string][]*endpoint.Endpoint) error {
-	for zoneId, deleteEndpoints := range deletesByDomain {
-
-		currentZone, err := p.Client.GetZone(ctx, zoneId)
-		if err != nil {
-			log.Warnf("unable to get zone: %s, error: %v", zoneId, err)
-			continue
-		}
-
-		records := make(map[string]map[string][]abion.Record)
-
-		for _, deleteEndpoint := range deleteEndpoints {
-
-			dnsName := p.getAbionDnsName(deleteEndpoint.DNSName, zoneId)
-
-			var data []abion.Record
-			currentSubDomain, subDomainExist := currentZone.Data.Attributes.Records[dnsName] // subdomain www or @ if root
-			if subDomainExist {
-				existingRecordsForRecordType, recordsExist := currentSubDomain[deleteEndpoint.RecordType]
-				if recordsExist {
-					var targets []string
-					for _, target := range deleteEndpoint.Targets {
-						target = p.formatTarget(deleteEndpoint, target)
-						targets = append(targets, target)
-					}
-
-					remainingRecords := slices.DeleteFunc(existingRecordsForRecordType, func(r abion.Record) bool {
-						return slices.Contains(targets, r.Data)
-					})
-					data = remainingRecords
-				}
-			}
-
-			if records[dnsName] == nil {
-				records[dnsName] = make(map[string][]abion.Record)
-			}
-			records[dnsName][deleteEndpoint.RecordType] = data
-		}
-		log.WithFields(log.Fields{
-			"records": jsonValue{records},
-		}).Debug("Delete records")
-
-		if p.DryRun {
-			continue
-		}
-
-		err = p.submitPatchZone(ctx, zoneId, records)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (p *AbionProvider) submitPatchZone(ctx context.Context, zoneId string, records map[string]map[string][]abion.Record) error {
@@ -522,8 +382,13 @@ func (p *AbionProvider) formatTarget(endpoint *endpoint.Endpoint, target string)
 	return target
 }
 
-func (p *AbionProvider) createRecord(createEndpoint *endpoint.Endpoint, target string) abion.Record {
+// createRecord creates the record for a target, starting from the current record with the same value
+// so its comments and TTL are kept. The TTL is only overwritten when configured on the endpoint.
+func (p *AbionProvider) createRecord(createEndpoint *endpoint.Endpoint, target string, currentRecords []abion.Record) abion.Record {
 	record := abion.Record{Data: target}
+	if i := slices.IndexFunc(currentRecords, func(r abion.Record) bool { return r.Data == target }); i >= 0 {
+		record = currentRecords[i]
+	}
 	if createEndpoint.RecordTTL.IsConfigured() {
 		record.TTL = new(int(createEndpoint.RecordTTL))
 	}
