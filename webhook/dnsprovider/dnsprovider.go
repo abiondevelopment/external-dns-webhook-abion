@@ -95,14 +95,22 @@ func (p *AbionProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, erro
 		}
 
 		for dnsName, record := range zone.Data.Attributes.Records {
+			externalDnsName := p.getExternalDnsDnsName(dnsName, zoneID)
 			for recordType, recordDetails := range record {
-				for _, recordDetail := range recordDetails {
-					var ttl endpoint.TTL
-					if recordDetail.TTL != nil {
-						ttl = endpoint.TTL(*recordDetail.TTL)
+				values := recordDetails
+				// the external-dns TXT registry reads ownership from the first target only, so each ownership value gets its own endpoint
+				if recordType == endpoint.RecordTypeTXT {
+					values = nil
+					for _, recordDetail := range recordDetails {
+						if isOwnershipRecord(recordDetail) {
+							endpoints = append(endpoints, endpoint.NewEndpointWithTTL(externalDnsName, recordType, recordTTL(recordDetail), recordDetail.Data))
+						} else {
+							values = append(values, recordDetail)
+						}
 					}
-					ep := endpoint.NewEndpointWithTTL(p.getExternalDnsDnsName(dnsName, zoneID), recordType, ttl, recordDetail.Data)
-					endpoints = append(endpoints, ep)
+				}
+				if len(values) > 0 {
+					endpoints = append(endpoints, newGroupedEndpoint(externalDnsName, recordType, values))
 				}
 			}
 		}
@@ -113,6 +121,33 @@ func (p *AbionProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, erro
 	}).Debug("Records")
 
 	return endpoints, nil
+}
+
+// newGroupedEndpoint returns one endpoint per name and type with all values as targets, as external-dns expects.
+// When the values have different TTLs the TTL is reported as not set, so external-dns updates all values to its TTL
+// when one is configured.
+func newGroupedEndpoint(dnsName string, recordType string, records []abion.Record) *endpoint.Endpoint {
+	ttl := recordTTL(records[0])
+	targets := make([]string, 0, len(records))
+	for _, record := range records {
+		targets = append(targets, record.Data)
+		if recordTTL(record) != recordTTL(records[0]) {
+			ttl = 0
+		}
+	}
+	return endpoint.NewEndpointWithTTL(dnsName, recordType, ttl, targets...)
+}
+
+func isOwnershipRecord(record abion.Record) bool {
+	_, err := endpoint.NewLabelsFromStringPlain(record.Data)
+	return err == nil
+}
+
+func recordTTL(record abion.Record) endpoint.TTL {
+	if record.TTL == nil {
+		return 0
+	}
+	return endpoint.TTL(*record.TTL)
 }
 
 // getFilteredZoneIDs returns zone IDs to process. If a domain filter is configured,

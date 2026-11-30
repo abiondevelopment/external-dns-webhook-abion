@@ -8,6 +8,7 @@ import (
 	"github.com/abiondevelopment/external-dns-webhook-abion/webhook/configuration"
 	"github.com/stretchr/testify/assert"
 	"sigs.k8s.io/external-dns/endpoint"
+	"sigs.k8s.io/external-dns/plan"
 	"sigs.k8s.io/external-dns/provider"
 )
 
@@ -219,6 +220,117 @@ func Test_Records(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			run(t, tc)
+		})
+	}
+}
+
+func Test_Records_GroupsValuesByNameAndType(t *testing.T) {
+	p := AbionProvider{
+		zoneFilter: []string{"abion.test"},
+		Client: &mockClient{
+			getZone: zoneResponse{
+				APIResponse: &abion.APIResponse[*abion.Zone]{
+					Data: &abion.Zone{
+						ID: "abion.test",
+						Attributes: abion.Attributes{
+							Records: map[string]map[string][]abion.Record{
+								"www": {
+									"A": {
+										{TTL: new(3600), Data: "1.1.1.1"},
+										{TTL: new(3600), Data: "2.2.2.2"},
+									},
+									"AAAA": {
+										{TTL: new(3600), Data: "::1"},
+										{TTL: new(300), Data: "::2"},
+									},
+									"TXT": {
+										{Data: "v=spf1 -all"},
+										{Data: "\"heritage=external-dns,external-dns/owner=default\""},
+										{Data: "google-site-verification=abc"},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	actual, err := p.Records(context.Background())
+
+	assert.NoError(t, err)
+	assert.ElementsMatch(t, []*endpoint.Endpoint{
+		endpoint.NewEndpointWithTTL("www.abion.test", "A", 3600, "1.1.1.1", "2.2.2.2"),
+		// different TTLs are reported as not set
+		endpoint.NewEndpoint("www.abion.test", "AAAA", "::1", "::2"),
+		// ownership TXT values stay separate, the external-dns registry only reads the first target of a TXT endpoint
+		endpoint.NewEndpoint("www.abion.test", "TXT", "v=spf1 -all", "google-site-verification=abc"),
+		endpoint.NewEndpoint("www.abion.test", "TXT", "\"heritage=external-dns,external-dns/owner=default\""),
+	}, actual)
+}
+
+// Test_Records_Plan runs the records through the external-dns planner, which keeps only one current endpoint
+// per name and type, to check that records in sync give no changes.
+func Test_Records_Plan(t *testing.T) {
+	type testCase struct {
+		name            string
+		records         map[string]map[string][]abion.Record
+		desired         []*endpoint.Endpoint
+		expectedUpdates int
+	}
+
+	testCases := []testCase{
+		{
+			name: "records in sync give no changes",
+			records: map[string]map[string][]abion.Record{
+				"www": {
+					"A":   {{TTL: new(3600), Data: "1.1.1.1"}, {TTL: new(3600), Data: "2.2.2.2"}},
+					"TXT": {{Data: "v=spf1 -all"}, {Data: "google-site-verification=abc"}},
+				},
+			},
+			desired: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("www.abion.test", "A", 3600, "1.1.1.1", "2.2.2.2"),
+				endpoint.NewEndpoint("www.abion.test", "TXT", "v=spf1 -all", "google-site-verification=abc"),
+			},
+		},
+		{
+			name: "different TTLs are updated to the configured TTL",
+			records: map[string]map[string][]abion.Record{
+				"www": {"AAAA": {{TTL: new(300), Data: "::1"}, {TTL: new(3600), Data: "::2"}}},
+			},
+			desired: []*endpoint.Endpoint{
+				endpoint.NewEndpointWithTTL("www.abion.test", "AAAA", 300, "::1", "::2"),
+			},
+			expectedUpdates: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := AbionProvider{
+				zoneFilter: []string{"abion.test"},
+				Client: &mockClient{
+					getZone: zoneResponse{
+						APIResponse: &abion.APIResponse[*abion.Zone]{
+							Data: &abion.Zone{ID: "abion.test", Attributes: abion.Attributes{Records: tc.records}},
+						},
+					},
+				},
+			}
+			current, err := p.Records(context.Background())
+			assert.NoError(t, err)
+
+			changes := (&plan.Plan{
+				Current:        current,
+				Desired:        tc.desired,
+				Policies:       []plan.Policy{&plan.SyncPolicy{}},
+				ManagedRecords: []string{"A", "AAAA", "TXT"},
+			}).Calculate().Changes
+
+			assert.Empty(t, changes.Create)
+			assert.Empty(t, changes.Delete)
+			assert.Len(t, changes.UpdateNew, tc.expectedUpdates)
 		})
 	}
 }
