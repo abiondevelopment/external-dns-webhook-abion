@@ -16,8 +16,6 @@ import (
 	"sigs.k8s.io/external-dns/provider"
 )
 
-const abionApiHost = "https://api.abion.com"
-
 type AbionClient interface {
 	GetZones(ctx context.Context, page *abion.PaginationRequest) (*abion.APIResponse[[]abion.Zone], error)
 	GetZone(ctx context.Context, name string) (*abion.APIResponse[*abion.Zone], error)
@@ -46,7 +44,7 @@ type AbionProvider struct {
 func NewAbionProvider(config *configuration.Configuration) (*AbionProvider, error) {
 	// the client timeout is in whole seconds, round up so e.g. 500ms doesn't disable it
 	timeoutSeconds := int(math.Ceil(config.ApiTimeout.Seconds()))
-	client, err := abion.NewAbionClient(abionApiHost, config.ApiKey, timeoutSeconds)
+	client, err := abion.NewAbionClient(config.ApiHost, config.ApiKey, timeoutSeconds)
 	if err != nil {
 		return nil, err
 	}
