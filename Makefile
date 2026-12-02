@@ -6,6 +6,7 @@ ARCH ?= $(shell $(GO) env GOARCH)
 ARTIFACT_NAME := external-dns-webhook-abion
 IMAGE_NAME ?= abiondevelopment/external-dns-webhook-abion
 IMAGE_TAG ?= dev
+PLATFORMS ?= linux/amd64,linux/arm64
 GOFUMPT_VERSION ?= v0.10.0
 GOLANGCI_LINT_VERSION ?= v2.15.0
 
@@ -56,6 +57,10 @@ test:
 build:
 	docker build --build-arg VERSION="$(IMAGE_TAG)" -t "$(IMAGE_NAME):$(IMAGE_TAG)" .
 
+.PHONY: build-platforms
+build-platforms: ## Build the image for all PLATFORMS, requires a buildx builder supporting multi-platform
+	docker buildx build --platform "$(PLATFORMS)" --build-arg VERSION="$(IMAGE_TAG)" -t "$(IMAGE_NAME):$(IMAGE_TAG)" .
+
 .PHONY: push
-push:
-	docker push "$(IMAGE_NAME):$(IMAGE_TAG)"
+push: ## Build and push the image for all PLATFORMS
+	docker buildx build --platform "$(PLATFORMS)" --build-arg VERSION="$(IMAGE_TAG)" -t "$(IMAGE_NAME):$(IMAGE_TAG)" --push .

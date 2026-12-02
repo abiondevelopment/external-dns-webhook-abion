@@ -54,7 +54,7 @@ Use **Generate release notes** on the release page to list the merged pull reque
 
 The pushed Docker tag is the Git tag name. For a tag such as `1.0.3`, the workflow pushes:
 
-- `abiondevelopment/external-dns-webhook-abion:1.0.3`
+- `abiondevelopment/external-dns-webhook-abion:1.0.3` for `linux/amd64` and `linux/arm64`
 - the Helm chart [charts/external-dns-abion](charts/external-dns-abion) as
   `oci://registry-1.docker.io/abiondevelopment/external-dns-abion` version `1.0.3`, with the image tag set to `1.0.3`
 
