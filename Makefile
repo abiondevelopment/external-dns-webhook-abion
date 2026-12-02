@@ -54,9 +54,8 @@ test:
 
 .PHONY: build
 build:
-	docker build --build-arg VERSION="$(IMAGE_TAG)" -t "$(IMAGE_NAME):latest" -t "$(IMAGE_NAME):$(IMAGE_TAG)" .
+	docker build --build-arg VERSION="$(IMAGE_TAG)" -t "$(IMAGE_NAME):$(IMAGE_TAG)" .
 
 .PHONY: push
 push:
 	docker push "$(IMAGE_NAME):$(IMAGE_TAG)"
-	docker push "$(IMAGE_NAME):latest"

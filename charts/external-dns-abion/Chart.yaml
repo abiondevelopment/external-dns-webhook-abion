@@ -1,0 +1,11 @@
+apiVersion: v2
+name: external-dns-abion
+description: ExternalDNS with the Abion webhook provider
+type: application
+# version and appVersion are set to the release tag when the chart is published
+version: 0.0.0
+appVersion: dev
+dependencies:
+  - name: external-dns
+    version: 1.24.0
+    repository: https://kubernetes-sigs.github.io/external-dns/

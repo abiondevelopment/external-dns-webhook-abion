@@ -45,46 +45,68 @@ flowchart LR
 # Docker images
 Prebuilt docker images can be found on [Docker Hub]
 
-# Release Docker images with GitHub Actions
+# Release Docker images and Helm chart with GitHub Actions
 
 The repository includes a GitHub Actions workflow at [.github/workflows/release-dockerhub.yml](.github/workflows/release-dockerhub.yml).
-It publishes the Docker image to [Docker Hub] when a [GitHub release] is published, for example `1.0.3`.
+It publishes the Docker image and the Helm chart to [Docker Hub] when a [GitHub release] is published, for example `1.0.3`.
 The workflow only accepts tags matching `X.Y.Z`.
 Use **Generate release notes** on the release page to list the merged pull requests, grouped by label as configured in [.github/release.yml](.github/release.yml).
 
 The pushed Docker tag is the Git tag name. For a tag such as `1.0.3`, the workflow pushes:
 
 - `abiondevelopment/external-dns-webhook-abion:1.0.3`
-- `abiondevelopment/external-dns-webhook-abion:latest`
-
-The workflow also attaches `external-dns-abion-values.yaml` to the GitHub release, with the image tag set to the release tag.
+- the Helm chart [charts/external-dns-abion](charts/external-dns-abion) as
+  `oci://registry-1.docker.io/abiondevelopment/external-dns-abion` version `1.0.3`, with the image tag set to `1.0.3`
 
 For local builds without an explicit tag override, the `Makefile` default is `dev`.
 
 # Install external-dns-webhook-abion using Helm
-Install external-dns and external-dns-webhook-abion using helm by following the guide below. The Helm chart values for 
-external-dns-webhook-abion are attached to each [GitHub release], with the image tag set to that release. For additional configurable helm chart values,
-please check the [kubernetes-sigs helm chart] config and for Abion webhook specific configuration: [Environment variables](#environment-variables). 
+The `external-dns-abion` Helm chart installs the [kubernetes-sigs helm chart] for external-dns with the Abion webhook as a
+sidecar. It is published to [Docker Hub] as an OCI chart, with the chart version matching the webhook release. Settings for
+the upstream chart are nested under `external-dns:`. See the [kubernetes-sigs helm chart] config for all values and
+[Environment variables](#environment-variables) for the Abion webhook specific configuration.
 
     # Create Abion API key secret
     kubectl create secret generic abion-credentials --from-literal=api-key='<EXAMPLE_PLEASE_REPLACE>'
 
-    # Download the Helm values for the latest release
-    curl -LO https://github.com/abiondevelopment/external-dns-webhook-abion/releases/latest/download/external-dns-abion-values.yaml
+    # Create my-values.yaml with your own settings, e.g. DOMAIN_FILTER (see below)
 
-    # Install external-dns and external-dns-webhook-abion using helm 
-    # Configure external-dns-abion-values according to requirements
-    helm repo add external-dns https://kubernetes-sigs.github.io/external-dns/
-    helm install external-dns-abion external-dns/external-dns -f external-dns-abion-values.yaml --version 1.24.0
+    # Install external-dns and external-dns-webhook-abion
+    helm install external-dns-abion oci://registry-1.docker.io/abiondevelopment/external-dns-abion -f my-values.yaml
+
+Only put the settings you change in `my-values.yaml`; everything else, including the webhook image tag, comes from the
+chart. Keep `ABION_API_KEY` in the `env` list, since Helm replaces lists instead of merging them:
+
+```yaml
+external-dns:
+  provider:
+    webhook:
+      env:
+        - name: ABION_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: abion-credentials
+              key: api-key
+        - name: DOMAIN_FILTER
+          value: "example.com"
+```
+
+To see all default values, run `helm show values oci://registry-1.docker.io/abiondevelopment/external-dns-abion`.
+To change settings later, edit `my-values.yaml` and run `helm upgrade` with the same arguments as `helm install`.
 
 # Upgrading to 2.0.0
 Version 2.0.0 requires a newer external-dns Helm chart and changes how the webhook serves its health check.
 Check the following before upgrading an existing installation:
 
-1. **Upgrade the external-dns Helm chart to 1.15.0 or newer (1.24.0 recommended).**
-   The webhook now serves `/healthz` on a separate port `8080` (`HEALTH_HOST`/`HEALTH_PORT`) and keeps its API on
+1. **Switch to the `external-dns-abion` Helm chart.** It installs external-dns chart 1.24.0, which is needed because the
+   webhook now serves `/healthz` on a separate port `8080` (`HEALTH_HOST`/`HEALTH_PORT`) and keeps its API on
    `localhost:8888`, as recommended by the [external-dns webhook provider docs]. Charts older than 1.15.0 probe port
-   `8888` and the webhook container will keep restarting.
+   `8888` and the webhook container will keep restarting. Move your values under `external-dns:` in `my-values.yaml`
+   (see [Install](#install-external-dns-webhook-abion-using-helm)) and remove `provider.webhook.image`, since the chart
+   sets it. Then upgrade the existing release; the resource names stay the same:
+
+       helm upgrade external-dns-abion oci://registry-1.docker.io/abiondevelopment/external-dns-abion -f my-values.yaml
+
 2. **Remove `SERVER_HOST=0.0.0.0` from your values.** It was only needed for the health probes in older charts and now
    exposes the unauthenticated webhook API to the cluster.
 3. **Switch to the new annotation name.** external-dns 0.22.0 and newer (chart 1.24.0 installs 0.24.0) no longer reads
@@ -99,9 +121,9 @@ Check the following before upgrading an existing installation:
          extraArgs:
            - --enable-legacy-annotation-prefix
 
-4. **Use the values file from the GitHub release.** The image tag is no longer set in
-   [deploy/external-dns-abion-values.yaml](deploy/external-dns-abion-values.yaml); the values file attached to each
-   [GitHub release] has it set to that release.
+4. **Check the external-dns changes since your version.** Earlier releases of this guide installed chart 1.14.3
+   (external-dns 0.14), so the upgrade skips ten external-dns versions. Read the [external-dns releases] for changes to
+   the settings you use, for example in `extraArgs`.
 
 If you are unsure, test the upgrade with `DRY_RUN=true` and `ABION_DEBUG=true` first: the webhook then logs the
 changes it would make without applying them.
@@ -140,8 +162,8 @@ The following environment variables are available for Abion External DNS Webhook
     kubectl create secret generic abion-credentials --from-literal=api-key='<EXAMPLE_PLEASE_REPLACE>'
 
     # Install external-dns and external-dns-webhook-abion using helm with the locally built image
-    helm repo add external-dns https://kubernetes-sigs.github.io/external-dns/
-    helm install external-dns-abion external-dns/external-dns -f deploy/external-dns-abion-values.yaml --set provider.webhook.image.tag=dev --version 1.24.0
+    helm dependency update charts/external-dns-abion
+    helm install external-dns-abion charts/external-dns-abion --set external-dns.provider.webhook.image.tag=dev
 
     # Test adding a service and verify the DNS records are configured as desired. 
     # Create a tunnel so the LoadBalancer service gets an external IP.
@@ -169,5 +191,6 @@ The following environment variables are available for Abion External DNS Webhook
 [Docker Hub]: https://hub.docker.com/r/abiondevelopment/external-dns-webhook-abion
 [GitHub release]: https://github.com/abiondevelopment/external-dns-webhook-abion/releases
 [ExternalDNS]: https://github.com/kubernetes-sigs/external-dns
+[external-dns releases]: https://github.com/kubernetes-sigs/external-dns/releases
 [external-dns webhook provider docs]: https://kubernetes-sigs.github.io/external-dns/latest/docs/tutorials/webhook-provider/
 [kubernetes-sigs helm chart]: https://github.com/kubernetes-sigs/external-dns/blob/master/charts/external-dns/README.md#values

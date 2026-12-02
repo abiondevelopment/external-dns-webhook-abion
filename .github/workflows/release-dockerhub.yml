@@ -1,4 +1,4 @@
-name: Release Docker image
+name: Release Docker image and Helm chart
 
 on:
   release:
@@ -27,7 +27,7 @@ jobs:
     needs: ci
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     env:
       IMAGE_NAME: abiondevelopment/external-dns-webhook-abion
       IMAGE_TAG: ${{ github.ref_name }}
@@ -39,6 +39,12 @@ jobs:
       - name: Build Docker image
         run: make build IMAGE_NAME="${IMAGE_NAME}" IMAGE_TAG="${IMAGE_TAG}"
 
+      - name: Package Helm chart
+        run: |
+          yq -i '.["external-dns"].provider.webhook.image.tag = strenv(IMAGE_TAG)' charts/external-dns-abion/values.yaml
+          helm dependency update charts/external-dns-abion
+          helm package charts/external-dns-abion --version "${IMAGE_TAG}" --app-version "${IMAGE_TAG}" -d "${RUNNER_TEMP}"
+
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -48,14 +54,16 @@ jobs:
       - name: Push Docker image
         run: make push IMAGE_NAME="${IMAGE_NAME}" IMAGE_TAG="${IMAGE_TAG}"
 
+      - name: Push Helm chart
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          echo "${DOCKERHUB_TOKEN}" | helm registry login registry-1.docker.io -u "${DOCKERHUB_USERNAME}" --password-stdin
+          helm push "${RUNNER_TEMP}/external-dns-abion-${IMAGE_TAG}.tgz" oci://registry-1.docker.io/abiondevelopment
+
       - name: Log out from Docker Hub
         if: always()
-        run: docker logout
-
-      - name: Attach Helm values to GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          VALUES_FILE="${RUNNER_TEMP}/external-dns-abion-values.yaml"
-          sed "s/^\( *\)repository: .*/&\n\1tag: ${IMAGE_TAG}/" deploy/external-dns-abion-values.yaml > "${VALUES_FILE}"
-          gh release upload "${IMAGE_TAG}" "${VALUES_FILE}" --clobber
+          docker logout
+          helm registry logout registry-1.docker.io || true
