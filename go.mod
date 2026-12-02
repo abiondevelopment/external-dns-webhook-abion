@@ -3,7 +3,7 @@ module github.com/abiondevelopment/external-dns-webhook-abion
 go 1.27.3
 
 require (
-	github.com/abiondevelopment/abion-go v0.1.0
+	github.com/abiondevelopment/abion-go v0.2.0
 	github.com/caarlos0/env/v8 v8.0.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/sirupsen/logrus v1.10.2
