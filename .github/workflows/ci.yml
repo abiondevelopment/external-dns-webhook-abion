@@ -49,3 +49,14 @@ jobs:
 
       - name: Build Docker image
         run: make build
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Render Helm chart
+        run: |
+          helm dependency update charts/external-dns-abion
+          helm template external-dns-abion charts/external-dns-abion --set external-dns.provider.webhook.image.tag=dev > /dev/null

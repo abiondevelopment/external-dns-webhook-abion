@@ -1,0 +1,22 @@
+external-dns:
+  provider:
+    name: webhook
+    webhook:
+      image:
+        # tag is set to the release tag in the published chart
+        repository: abiondevelopment/external-dns-webhook-abion
+      env:
+        # Abion webhook specific environment variables
+        - name: ABION_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: abion-credentials
+              key: api-key
+        # - name: ABION_DEBUG
+        #   value: "true"
+        # Restrict to specific zones for faster startup
+        # - name: DOMAIN_FILTER
+        #   value: "example.com"
+  # logLevel: debug
+  # txtOwnerId: <replace with own id>
+  policy: sync
