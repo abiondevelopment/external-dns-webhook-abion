@@ -19,7 +19,7 @@ COPY . .
 
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o external-dns-abion -ldflags "-w -extldflags '-static' -X main.Version=${VERSION}" .
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 COPY --from=build /workspace/external-dns-abion /usr/local/bin/external-dns-abion
 
